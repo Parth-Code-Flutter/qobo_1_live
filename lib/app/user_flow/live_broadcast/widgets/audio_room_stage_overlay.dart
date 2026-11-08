@@ -12,6 +12,7 @@ import 'package:qobo_one_live/utils/app_widgets/app_text_field.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
 import 'package:qobo_one_live/utils/app_widgets/dock_gift_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/dock_pk_icon.dart';
+import 'package:qobo_one_live/utils/app_widgets/dock_svga_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
 import 'package:qobo_one_live/utils/app_widgets/svip_badge_chip.dart';
 import 'package:qobo_one_live/utils/app_widgets/session_earnings_badge.dart';
@@ -301,6 +302,12 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
             }),
             _ControlButton(
               icon: Icons.auto_awesome_rounded,
+              iconChild: DockSvgaIcon(
+                asset: DockSvgaIcon.lucky,
+                size: compact ? 30 : 34,
+                fallback: Icons.auto_awesome_rounded,
+                fallbackColor: const Color(0xFF58D99B),
+              ),
               label: 'Lucky',
               compact: compact,
               accentGradient: const LinearGradient(
@@ -310,6 +317,12 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
             ),
             _ControlButton(
               icon: Icons.emoji_emotions_rounded,
+              iconChild: DockSvgaIcon(
+                asset: DockSvgaIcon.emoji,
+                size: compact ? 30 : 34,
+                fallback: Icons.emoji_emotions_rounded,
+                fallbackColor: const Color(0xFFFFD84D),
+              ),
               label: 'Emoji',
               compact: compact,
               accentGradient: const LinearGradient(
@@ -318,6 +331,23 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
                 colors: [Color(0xFFFFD84D), Color(0xFFFF8F00)],
               ),
               onTap: controller.openEmojiSheet,
+            ),
+            _ControlButton(
+              icon: Icons.sports_esports_rounded,
+              iconChild: DockSvgaIcon(
+                asset: DockSvgaIcon.games,
+                size: compact ? 38 : 44,
+                fallback: Icons.sports_esports_rounded,
+                fallbackColor: const Color(0xFFFF8AD8),
+              ),
+              label: 'Games',
+              compact: compact,
+              accentGradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFFF6AD5), Color(0xFF7B5CFF)],
+              ),
+              onTap: controller.openRoomGames,
             ),
             // Hosts start PK from the dock. Hide it once a battle is open.
             Obx(() {

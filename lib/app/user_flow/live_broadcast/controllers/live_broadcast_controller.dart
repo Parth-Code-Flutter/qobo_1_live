@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/wallet/bindings/wallet_binding.dart';
 import 'package:qobo_one_live/app/user_flow/wallet/views/wallet_view.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/sud_game_picker_sheet.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/constants/zego_config.dart';
 import 'package:qobo_one_live/repo/auth/auth_repo.dart';
@@ -1454,6 +1455,23 @@ class LiveBroadcastController extends GetxController {
       LuckyGift.fromJson(gift),
       host: receiver,
       channel: economyGiftRoomId,
+    );
+  }
+
+  /// Opens the room game picker. The room stays underneath the game.
+  void openRoomGames() {
+    final context = Get.context;
+    final roomId = economyGiftRoomId.trim();
+    final userId = _currentUserId().trim();
+    if (context == null || !context.mounted) return;
+    if (roomId.isEmpty || userId.isEmpty) {
+      AppToast.showError(context, 'Stay in the room to open a game.');
+      return;
+    }
+    Get.bottomSheet(
+      SudGamePickerSheet(userId: userId, roomId: roomId),
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
     );
   }
 

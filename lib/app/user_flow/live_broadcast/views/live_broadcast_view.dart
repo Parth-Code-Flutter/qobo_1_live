@@ -9,6 +9,7 @@ import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/dock_gift_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/dock_pk_icon.dart';
+import 'package:qobo_one_live/utils/app_widgets/dock_svga_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_text_field.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
@@ -1292,6 +1293,15 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
           onTap: controller.openLuckyPreviewSheet,
         ),
       ),
+      Tooltip(
+        message: 'Games',
+        child: _bottomActionIcon(
+          Icons.sports_esports_rounded,
+          color: const Color(0xFFFF8AD8),
+          compact: compact,
+          onTap: controller.openRoomGames,
+        ),
+      ),
       // PK stays off the bar once a battle is already open.
       if (controller.isHost.value && !controller.isInRoomPkActive)
         _bottomActionIcon(
@@ -1344,6 +1354,15 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
         Icons.emoji_emotions_rounded,
         color: const Color(0xFFFFD84D),
         onTap: controller.openEmojiSheet,
+      ),
+      Spacing.h8,
+      Tooltip(
+        message: 'Games',
+        child: _bottomActionIcon(
+          Icons.sports_esports_rounded,
+          color: const Color(0xFFFF8AD8),
+          onTap: controller.openRoomGames,
+        ),
       ),
       Obx(() {
         if (!controller.isHost.value || controller.isInRoomPkActive) {
@@ -1444,6 +1463,8 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
             colors: active
                 ? (icon == kGiftIcon
                       ? const [Color(0xFFCE2BCB), Color(0xFF7C24CA)]
+                      : icon == Icons.sports_esports_rounded
+                      ? const [Color(0xFFFF6AD5), Color(0xFF7B5CFF)]
                       : const [Color(0xFF51218A), Color(0xFF2A0B58)])
                 : const [Color(0xCC54253E), Color(0xCC351D2B)],
           ),
@@ -1454,6 +1475,33 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
             ? DockGiftIcon(size: compact ? 30 : 36)
             : icon == Icons.flash_on_rounded
             ? Center(child: DockPkIcon(size: compact ? 32 : 38))
+            : icon == Icons.auto_awesome_rounded
+            ? Center(
+                child: DockSvgaIcon(
+                  asset: DockSvgaIcon.lucky,
+                  size: compact ? 32 : 38,
+                  fallback: Icons.auto_awesome_rounded,
+                  fallbackColor: color ?? const Color(0xFF58D99B),
+                ),
+              )
+            : icon == Icons.emoji_emotions_rounded
+            ? Center(
+                child: DockSvgaIcon(
+                  asset: DockSvgaIcon.emoji,
+                  size: compact ? 32 : 38,
+                  fallback: Icons.emoji_emotions_rounded,
+                  fallbackColor: color ?? const Color(0xFFFFD84D),
+                ),
+              )
+            : icon == Icons.sports_esports_rounded
+            ? Center(
+                child: DockSvgaIcon(
+                  asset: DockSvgaIcon.games,
+                  size: compact ? 40 : 46,
+                  fallback: Icons.sports_esports_rounded,
+                  fallbackColor: color ?? const Color(0xFFFF8AD8),
+                ),
+              )
             : Icon(
                 icon,
                 color: color ?? kColorWhite,

@@ -67,6 +67,8 @@ dependencies:
   zego_uikit_prebuilt_live_streaming: ^3.15.6
   zego_uikit_signaling_plugin: ^2.8.21
   zego_uikit_prebuilt_call: ^4.16.0
+  # SUD mini-games. Loaded only after a room game is opened, not at app start.
+  sud_gip_plugin: ^0.0.3
   # Active SVGA player with embedded audio support (svgaplayer_flutter is archived).
   flutter_svga: ^0.0.13
   permission_handler: ^12.0.1
@@ -121,6 +123,7 @@ flutter:
     - assets/lucky_demo/
     - assets/images/
     - assets/icons/
+    - assets/icons/games/
     - assets/icons/bottom_nav/
     - assets/gif/
     - assets/locale/

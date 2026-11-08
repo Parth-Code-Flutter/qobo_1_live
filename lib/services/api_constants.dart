@@ -906,3 +906,11 @@ class ReferralEndpoints {
   /// GET /api/user/referral/history
   static const String history = '/api/user/referral/history';
 }
+
+/// SUD mini-games. The code is requested only when a game is opened.
+class SudEndpoints {
+  SudEndpoints._();
+
+  /// POST /api/v1/sud/get-code
+  static const String getCode = '/api/v1/sud/get-code';
+}
