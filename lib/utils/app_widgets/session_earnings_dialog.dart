@@ -424,29 +424,23 @@ class _SessionEarningsDialogState extends State<SessionEarningsDialog>
   }
 
   Widget _actions() {
-    return Obx(() {
-      final hasEarnings = widget.tracker.displayCoins > 0;
-      return Row(
-        children: [
+    return Row(
+      children: [
+        Expanded(
+          child: _secondaryButton(label: 'Close', onTap: () => Get.back()),
+        ),
+        if (widget.showWithdraw) ...[
+          Spacing.h10,
           Expanded(
-            child: _secondaryButton(label: 'Close', onTap: () => Get.back()),
-          ),
-          if (hasEarnings && widget.showWithdraw) ...[
-            Spacing.h10,
-            Expanded(
-              child: _primaryButton(
-                label: widget.primaryLabel,
-                icon: Icons.account_balance_wallet_rounded,
-                onTap: () {
-                  Get.back();
-                  widget.onWithdraw();
-                },
-              ),
+            child: _primaryButton(
+              label: widget.primaryLabel,
+              icon: Icons.account_balance_wallet_rounded,
+              onTap: widget.onWithdraw,
             ),
-          ],
+          ),
         ],
-      );
-    });
+      ],
+    );
   }
 
   Widget _secondaryButton({

@@ -4,7 +4,6 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/messages/chat_detail/controllers/chat_detail_controller.dart';
 import 'package:qobo_one_live/app/user_flow/messages/messages_tab/controllers/messages_tab_controller.dart';
-import 'package:qobo_one_live/app/user_flow/wallet/bindings/wallet_binding.dart';
 import 'package:qobo_one_live/app/user_flow/wallet/views/wallet_view.dart';
 import 'package:qobo_one_live/repo/call/call_repo.dart';
 import 'package:qobo_one_live/repo/calling/calling_charge_utils.dart';
@@ -1246,10 +1245,7 @@ class ChatVoiceCallController extends GetxController
   }
 
   void openWithdrawalWallet() {
-    Get.to(
-      () => const WalletView(openWithdrawOnLoad: true),
-      binding: WalletBinding(),
-    );
+    WalletView.openCashOut();
   }
 
   Future<void> _refreshSessionEarnings() async {

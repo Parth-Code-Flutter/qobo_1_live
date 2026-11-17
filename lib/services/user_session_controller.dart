@@ -200,6 +200,19 @@ class UserSessionController extends GetxController {
   bool get showCoinsSellerIcon =>
       _showRoleIcon('showCoinsSeller', 'coins_seller');
 
+  /// Merchant Hub entry for staff. Coin sellers keep their own tile.
+  /// A normal user never sees this.
+  bool get showCoinTransfer {
+    switch (effectiveRole) {
+      case 'super_admin':
+      case 'agency':
+      case 'host':
+        return true;
+      default:
+        return false;
+    }
+  }
+
   /// Profile header counters — prefer backend `formatted*` strings (e.g. "2K").
   String get formattedVisitors => _formattedSocialStat(
     formattedKeys: const ['formattedVisitors', 'stats.formattedVisitors'],

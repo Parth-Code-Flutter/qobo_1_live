@@ -6,7 +6,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
-import 'package:qobo_one_live/app/user_flow/wallet/bindings/wallet_binding.dart';
 import 'package:qobo_one_live/app/user_flow/wallet/views/wallet_view.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/sud_game_picker_sheet.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
@@ -186,7 +185,7 @@ class LiveBroadcastController extends GetxController {
   final pendingSeatRequests = <PendingSeatRequest>[].obs;
   final viewerFollowsHost = false.obs;
 
-  /// Current user has active SVIP, so empty seats are taken immediately.
+  /// Current user has active SVIP. Used for entrance and room tools, not seats.
   final viewerIsSvip = false.obs;
   final myPlacement = 'floor'.obs; // seat | floor
   final audioInviteCandidates = <AudioRoomInviteCandidate>[].obs;
@@ -263,13 +262,9 @@ class LiveBroadcastController extends GetxController {
   var _joinedViaInvite = false;
   var _autoSeatAttempted = false;
 
-  /// SVIP viewers are seated once per visit, without a host request.
+  /// Profile refresh for the SVIP flag. Seat requests do not use this.
   var _svipProfileSynced = false;
-  var _svipSelfSeatAttempted = false;
-  var _svipSelfSeatTries = 0;
-  final Map<String, int> _svipFloorPlaceTries = {};
   final Map<String, bool> _floorSvipCache = {};
-  var _svipFloorPlaceInFlight = false;
 
   @override
   void onInit() {
@@ -635,8 +630,6 @@ class LiveBroadcastController extends GetxController {
       ..addAll(nextIds);
 
     _syncPkLocalAudience();
-    // isVIP on a floor row is the room's SVIP flag. Seat them if a chair is free.
-    unawaited(_autoPlaceSvipFloorGuests());
 
     if (!_floorAudienceHydrated) {
       _floorAudienceHydrated = true;
@@ -1776,10 +1769,7 @@ class LiveBroadcastController extends GetxController {
   }
 
   void openWithdrawalWallet() {
-    Get.to(
-      () => const WalletView(openWithdrawOnLoad: true),
-      binding: WalletBinding(),
-    );
+    WalletView.openCashOut();
   }
 
   List<String> get giftCategories {
@@ -2917,9 +2907,9 @@ class LiveBroadcastController extends GetxController {
     return Get.find<UserSessionController>().isSvipMember;
   }
 
-  /// Followers and the host already sit immediately. SVIP does too.
+  /// Followers and the host sit immediately. VIP and SVIP request like everyone else.
   bool get viewerSitsWithoutApproval =>
-      isHost.value || viewerFollowsHost.value || _currentUserIsSvip();
+      isHost.value || viewerFollowsHost.value;
 
   Future<void> _syncViewerSvipFlag() async {
     if (!Get.isRegistered<UserSessionController>()) return;
@@ -2937,49 +2927,6 @@ class LiveBroadcastController extends GetxController {
     }
     final active = session.isSvipMember;
     if (viewerIsSvip.value != active) viewerIsSvip.value = active;
-  }
-
-  AudioRoomSeatModel? _firstEmptyGuestSeat() {
-    for (final seat in audioRoomSeats) {
-      if (seat.seatNo <= 1 || seat.occupied || seat.isLocked) continue;
-      return seat;
-    }
-    return null;
-  }
-
-  /// SVIP joins an empty seat on enter. Followers and other viewers are unchanged.
-  Future<void> _autoSeatSvipIfNeeded() async {
-    if (_exitReported || !isAudioVideoRoom) return;
-    // Host path uses floor_audience.isVIP and must not wait on profile refresh.
-    await _autoPlaceSvipFloorGuests();
-    await _syncViewerSvipFlag();
-    await _autoSeatCurrentSvipViewer();
-  }
-
-  bool _currentUserOnFloorAsVip() {
-    final myId = _currentUserId();
-    if (myId.isEmpty) return false;
-    return floorAudience.any(
-      (user) => _userIdsMatch(user.userId, myId) && (user.isVip || user.isSvip),
-    );
-  }
-
-  Future<void> _autoSeatCurrentSvipViewer() async {
-    if (_svipSelfSeatAttempted || isHost.value) return;
-    if (!_currentUserIsSvip() && !_currentUserOnFloorAsVip()) return;
-    final myId = _currentUserId();
-    if (myId.isEmpty) return;
-    if (audioRoomSeats.any(
-      (s) => s.occupied && _userIdsMatch(s.userId, myId),
-    )) {
-      _svipSelfSeatAttempted = true;
-      return;
-    }
-    final seat = _firstEmptyGuestSeat();
-    if (seat == null) return;
-    _svipSelfSeatTries++;
-    final seated = await requestSeatForSeatNo(seat.seatNo, automatic: true);
-    if (seated || _svipSelfSeatTries >= 3) _svipSelfSeatAttempted = true;
   }
 
   /// Floor rows often omit vip level. Confirm SVIP once, then cache it.
@@ -3004,57 +2951,6 @@ class LiveBroadcastController extends GetxController {
     );
     _floorSvipCache[id] = active;
     return active;
-  }
-
-  /// Host/admin places a floor guest whose room row has `isVIP: true`.
-  Future<void> _autoPlaceSvipFloorGuests() async {
-    if (_svipFloorPlaceInFlight || _exitReported || !isAudioVideoRoom) return;
-    if (!canManageAudioRoomMembers) return;
-    _svipFloorPlaceInFlight = true;
-    try {
-      final myId = _currentUserId();
-      for (final user in floorAudience.toList()) {
-        // The seats API marks SVIP as isVIP. It does not send vipLevel.
-        final vipOnFloor = user.isVip || user.isSvip;
-        if (!vipOnFloor) continue;
-        final id = user.userId.trim();
-        if (id.isEmpty || _userIdsMatch(id, myId)) continue;
-        _floorSvipCache[id] = true;
-        if ((_svipFloorPlaceTries[id] ?? 0) >= 4) continue;
-        if (audioRoomSeats.any(
-          (s) => s.occupied && _userIdsMatch(s.userId, id),
-        )) {
-          continue;
-        }
-        final seat = _firstEmptyGuestSeat();
-        if (seat == null) return;
-        _svipFloorPlaceTries[id] = (_svipFloorPlaceTries[id] ?? 0) + 1;
-        final seated = await _placeVipFloorUser(user, seat.seatNo);
-        if (seated) _svipFloorPlaceTries[id] = 4;
-      }
-    } finally {
-      _svipFloorPlaceInFlight = false;
-    }
-  }
-
-  /// Host place. `approve_speaker` is preferred; older servers accept aliases.
-  Future<bool> _placeVipFloorUser(FloorAudienceUser user, int seatNo) async {
-    const actions = ['approve_speaker', 'take_seat', 'force_take_seat'];
-    final name = user.name.trim().isEmpty ? 'SVIP' : user.name.trim();
-    for (final action in actions) {
-      final response = await _roomRepo.micAction(
-        roomId: audioRoomApiId,
-        seatId: seatNo,
-        targetUserId: user.userId,
-        action: action,
-        isShowLoader: false,
-      );
-      if (!_isApiSuccess(response)) continue;
-      await _applyMicActionSeatsResponse(response);
-      _showRoomToast('Seated', '$name joined seat $seatNo (SVIP).');
-      return true;
-    }
-    return false;
   }
 
   /// Seat payloads often omit SVIP. Cache the public-profile result.
@@ -5763,7 +5659,6 @@ class LiveBroadcastController extends GetxController {
           seats.isNotEmpty ? seats : audioRoomSeats.toList(),
         );
         _tryAutoSeatForInvitedUser();
-        unawaited(_autoSeatSvipIfNeeded());
         return;
       }
 
@@ -6386,7 +6281,7 @@ class LiveBroadcastController extends GetxController {
   }
 
   /// Follower take-seat / non-follower seat-request for a specific empty seat.
-  /// [automatic] is the SVIP join path: sit without a waiting toast.
+  /// VIP and SVIP use this same path. [automatic] only skips the waiting toast.
   Future<bool> requestSeatForSeatNo(
     int seatNo, {
     bool automatic = false,
@@ -6407,7 +6302,7 @@ class LiveBroadcastController extends GetxController {
       return true;
     }
 
-    // Followers, the host, and SVIP take the empty seat. Others still wait.
+    // Followers and the host take the empty seat. Everyone else waits.
     if (viewerSitsWithoutApproval) {
       final response = await _roomRepo.micAction(
         roomId: apiRoomId,
@@ -6428,7 +6323,7 @@ class LiveBroadcastController extends GetxController {
       final code = (response?['code'] ?? response?['errorCode'] ?? '')
           .toString()
           .toUpperCase();
-      // Non-followers are blocked by the follow gate. The host places SVIP.
+      // Non-followers are blocked by the follow gate.
       final message = response?['message']?.toString().toLowerCase() ?? '';
       if (automatic &&
           (code == 'FOLLOW_REQUIRED_FOR_SEAT' || message.contains('follow'))) {
@@ -6442,7 +6337,7 @@ class LiveBroadcastController extends GetxController {
       return false;
     }
 
-    // Automatic SVIP seating never falls through into a host request.
+    // A silent attempt must not turn into a host request.
     if (automatic) return false;
 
     // Non-follower → seat request for host Allow/Reject.

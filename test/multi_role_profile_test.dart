@@ -15,6 +15,7 @@ void main() {
   test('new user sees all application shortcuts', () async {
     await session.saveProfile({'role': 'user'});
     expect(icons(), [true, true, true, true]);
+    expect(session.showCoinTransfer, isFalse);
   });
   for (final entry in {
     'super_admin': 0,
@@ -38,6 +39,13 @@ void main() {
           },
         });
         expect(icons(), List.generate(4, (index) => index == entry.value));
+        expect(
+          session.showCoinTransfer,
+          entry.key == 'super_admin' ||
+              entry.key == 'agency' ||
+              entry.key == 'agency_owner' ||
+              entry.key == 'host',
+        );
       },
     );
   }
@@ -50,6 +58,7 @@ void main() {
     });
     expect(session.isCoinSeller, isTrue);
     expect(icons(), [false, false, false, true]);
+    expect(session.showCoinTransfer, isFalse);
   });
   test(
     'explicit privileged role overrides stale seller compatibility flag',
@@ -57,6 +66,7 @@ void main() {
       await session.saveProfile({'role': 'host', 'isCoinsSeller': true});
       expect(session.isCoinSeller, isFalse);
       expect(icons(), [false, false, true, false]);
+      expect(session.showCoinTransfer, isTrue);
     },
   );
   test('server can hide application shortcuts for normal users', () async {
@@ -65,11 +75,13 @@ void main() {
       'roleIcons': {'showAgency': false},
     });
     expect(icons(), [true, false, true, true]);
+    expect(session.showCoinTransfer, isFalse);
   });
   test('pending seller is not granted seller dashboard role', () async {
     await session.saveProfile({'role': 'user', 'coinsSellerStatus': 'pending'});
     expect(session.isCoinSeller, isFalse);
     expect(icons(), [true, true, true, true]);
+    expect(session.showCoinTransfer, isFalse);
   });
   test(
     'fresh profile replaces previous approved role after account change',
@@ -77,6 +89,7 @@ void main() {
       await session.saveProfile({'role': 'super_admin'});
       await session.saveProfile({'role': 'user'});
       expect(icons(), [true, true, true, true]);
+      expect(session.showCoinTransfer, isFalse);
     },
   );
 }

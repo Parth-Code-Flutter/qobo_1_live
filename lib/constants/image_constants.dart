@@ -75,6 +75,7 @@ const String kIconCoin3 = '$iconPath/coin_3_icon.svg';
 const String kIconCoin4 = '$iconPath/coin_4_icon.svg';
 const String kIconDiamond = '$iconPath/diamond_icon.svg';
 const String kIconRechargeCoins = '$iconPath/recharge_coins_icon.svg';
+const String kIconWithdraw = '$iconPath/withdraw_icon.svg';
 const String kIconVideoCamera = '$iconPath/video_camera_icon.svg';
 const String kIconEye = '$iconPath/eye_icon.svg';
 const String kIconLeaderboard = '$iconPath/leader_board_icon.svg';

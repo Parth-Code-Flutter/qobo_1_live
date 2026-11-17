@@ -88,6 +88,8 @@ class CoinSellerView extends GetView<CoinSellerController> {
         return _buildApplyForm(context);
       case CoinSellerScreenState.pending:
         return _buildPendingState(context);
+      case CoinSellerScreenState.unavailable:
+        return _buildHubUnavailable(context);
       case CoinSellerScreenState.approved:
         return _buildApprovedDashboard(context);
     }
@@ -220,6 +222,64 @@ class CoinSellerView extends GetView<CoinSellerController> {
                     () => controller.loadDashboard(),
                   ),
                   buttonText: 'Check approval status',
+                  isGradient: true,
+                  borderRadius: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHubUnavailable(BuildContext context) {
+    final message = controller.hubError.value.trim().isEmpty
+        ? 'Unable to open Merchant Hub.'
+        : controller.hubError.value.trim();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: _glassPanel(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: CoinSellerUi.violet.withValues(alpha: 0.12),
+                ),
+                child: const Icon(
+                  Icons.account_balance_wallet_rounded,
+                  color: CoinSellerUi.violet,
+                  size: 34,
+                ),
+              ),
+              Spacing.v16,
+              const SemiBoldText(
+                text: 'Merchant Hub',
+                fontSize: 17,
+                color: CoinSellerUi.title,
+              ),
+              Spacing.v8,
+              AppText(
+                text: message,
+                fontSize: 12,
+                color: CoinSellerUi.body,
+                align: TextAlign.center,
+              ),
+              Spacing.v20,
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: appButton(
+                  onPressed: () => _runDismissKeyboard(
+                    context,
+                    () => controller.loadDashboard(),
+                  ),
+                  buttonText: 'Try again',
                   isGradient: true,
                   borderRadius: 14,
                 ),

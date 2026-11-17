@@ -301,6 +301,8 @@ class WalletController extends GetxController {
   void selectWithdrawTier(int amount) {
     if (!allowedWithdrawTiers.contains(amount)) return;
     selectedWithdrawTier.value = amount;
+    // The sheet is outside the page route, so refresh keeps the highlight in sync.
+    selectedWithdrawTier.refresh();
   }
 
   Future<WithdrawRequestResult?> submitWithdrawalRequest({

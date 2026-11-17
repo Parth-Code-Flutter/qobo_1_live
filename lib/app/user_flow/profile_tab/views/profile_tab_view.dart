@@ -460,6 +460,12 @@ class _ProfileTabViewState extends State<ProfileTabView> {
         Color(0xFFFF8A1D),
         Color(0xFFFF6B57),
       ], onTap: _openWallet),
+      _ProfileFeatureItem(
+        'Withdraw',
+        kIconWithdraw,
+        const [Color(0xFF6D4AFF), Color(0xFF2EC5FF)],
+        onTap: _openWithdraw,
+      ),
       if (showSuperAdmin)
         _ProfileFeatureItem('Super\nAdmin', kIconBadge, const [
           Color(0xFFFF4D8D),
@@ -523,6 +529,13 @@ class _ProfileTabViewState extends State<ProfileTabView> {
         Color(0xFFE5009E),
         Color(0xFFFF54C8),
       ], onTapRoute: Routes.CALL),
+      if (session.showCoinTransfer)
+        _ProfileFeatureItem(
+          'Coin\nTransfer',
+          kIconCoin4,
+          const [Color(0xFF15BDE6), Color(0xFFFFB020)],
+          onTapRoute: Routes.COIN_SELLER,
+        ),
       if (showCoinSeller)
         _ProfileFeatureItem('Coin Seller', kIconCoin2, const [
           Color(0xFFFFB020),
@@ -652,6 +665,13 @@ class _ProfileTabViewState extends State<ProfileTabView> {
 
   Future<void> _openWallet() async {
     await Get.to(() => const WalletView(), binding: WalletBinding());
+  }
+
+  Future<void> _openWithdraw() async {
+    await Get.to(
+      () => const WalletView(openWithdrawOnLoad: true),
+      binding: WalletBinding(),
+    );
   }
 
   Future<void> _openSuperAdminFlow() async {

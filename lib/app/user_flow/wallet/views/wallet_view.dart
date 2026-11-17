@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/constants/app_light_theme.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
+import 'package:qobo_one_live/utils/app_dialogs/common_app_dialog.dart';
+import 'package:qobo_one_live/utils/app_widgets/admin_agency_chrome.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
 import 'package:qobo_one_live/utils/app_widgets/common_app_bar_widget.dart';
@@ -12,13 +14,35 @@ import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
 import 'package:qobo_one_live/routes/app_pages.dart';
+import '../bindings/wallet_binding.dart';
 import '../controllers/wallet_controller.dart';
+import '../models/withdraw_history_item.dart';
 
 class WalletView extends StatefulWidget {
   const WalletView({super.key, this.openWithdrawOnLoad = false});
 
-  /// When true, opens the withdraw bottom sheet after the wallet loads.
+  /// Opens the cash-out screen instead of coin purchase.
   final bool openWithdrawOnLoad;
+
+  /// Cash-out screen used from live, audio, and video rooms.
+  ///
+  /// Closes an open earnings dialog first, then pushes on the next frame so
+  /// the dialog pop does not remove this page.
+  static void openCashOut() {
+    void open() {
+      Get.to(
+        () => const WalletView(openWithdrawOnLoad: true),
+        binding: WalletBinding(),
+      );
+    }
+
+    if (Get.isDialogOpen == true) {
+      Get.back();
+      Future<void>.microtask(open);
+      return;
+    }
+    open();
+  }
 
   @override
   State<WalletView> createState() => _WalletViewState();
@@ -30,14 +54,11 @@ class _WalletViewState extends State<WalletView> {
   final TextEditingController _withdrawAccountController =
       TextEditingController();
   final TextEditingController _withdrawIfscController = TextEditingController();
-
-  /// 0 = buy coins, 1 = cash out diamonds.
-  late int _walletTab;
+  final ValueNotifier<int> _withdrawFieldsRevision = ValueNotifier<int>(0);
 
   @override
   void initState() {
     super.initState();
-    _walletTab = widget.openWithdrawOnLoad ? 1 : 0;
     if (widget.openWithdrawOnLoad) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -51,6 +72,7 @@ class _WalletViewState extends State<WalletView> {
     _withdrawUpiController.dispose();
     _withdrawAccountController.dispose();
     _withdrawIfscController.dispose();
+    _withdrawFieldsRevision.dispose();
     super.dispose();
   }
 
@@ -59,10 +81,10 @@ class _WalletViewState extends State<WalletView> {
     return Scaffold(
       backgroundColor: kColorLavenderBg,
       appBar: CommonAppBarWidget(
-        title: 'Wallet',
-        subtitle: _walletTab == 0
-            ? 'Buy coins for gifts, calls & perks'
-            : 'Cash out diamonds',
+        title: widget.openWithdrawOnLoad ? 'Withdraw' : 'Wallet',
+        subtitle: widget.openWithdrawOnLoad
+            ? 'Cash out diamonds'
+            : 'Buy coins for gifts, calls & perks',
         actions: [
           GestureDetector(
             onTap: () => Get.toNamed(Routes.TRANSACTION_HISTORY),
@@ -98,83 +120,11 @@ class _WalletViewState extends State<WalletView> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _balanceOverviewCard(),
-            const SizedBox(height: 14),
-            _walletTabs(),
             const SizedBox(height: 16),
-            if (_walletTab == 0) ..._purchaseTab(),
-            if (_walletTab == 1) ..._withdrawTab(),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _walletTabs() {
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppLightUi.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppLightUi.border),
-        boxShadow: AppLightUi.cardShadow,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _walletTabButton(
-              index: 0,
-              icon: Icons.shopping_bag_outlined,
-              label: 'Purchase',
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _walletTabButton(
-              index: 1,
-              icon: Icons.account_balance_wallet_outlined,
-              label: 'Withdraw',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _walletTabButton({
-    required int index,
-    required IconData icon,
-    required String label,
-  }) {
-    final selected = _walletTab == index;
-    return GestureDetector(
-      onTap: () {
-        if (_walletTab == index) return;
-        setState(() => _walletTab = index);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-        height: 40,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(13),
-          gradient: selected ? AppLightUi.ctaGradient : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: selected ? kColorWhite : AppLightUi.subtitle,
-            ),
-            const SizedBox(width: 6),
-            SemiBoldText(
-              text: label,
-              fontSize: TextStyles.k12FontSize,
-              color: selected ? kColorWhite : AppLightUi.subtitle,
-              maxLines: 1,
-            ),
+            if (widget.openWithdrawOnLoad)
+              ..._withdrawTab()
+            else
+              ..._purchaseTab(),
           ],
         ),
       ),
@@ -208,7 +158,7 @@ class _WalletViewState extends State<WalletView> {
       const SizedBox(height: 14),
       _walletGlassPanel(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
           child: Obx(() => _withdrawHistoryPreview()),
         ),
       ),
@@ -1856,7 +1806,9 @@ class _WalletViewState extends State<WalletView> {
                               color: AppLightUi.title,
                             ),
                             Spacing.v10,
-                            _withdrawTierGrid(),
+                            _withdrawTierGrid(
+                              onSelected: () => setSheetState(() {}),
+                            ),
                             Spacing.v16,
                             const SemiBoldText(
                               text: 'Payout details',
@@ -1876,6 +1828,7 @@ class _WalletViewState extends State<WalletView> {
                               label: 'UPI ID',
                               hint: 'name@upi',
                               icon: Icons.alternate_email_rounded,
+                              onChanged: _onWithdrawFieldChanged,
                             ),
                             Spacing.v10,
                             _withdrawTextField(
@@ -1884,6 +1837,7 @@ class _WalletViewState extends State<WalletView> {
                               hint: 'Optional if UPI is entered',
                               icon: Icons.account_balance_rounded,
                               keyboardType: TextInputType.number,
+                              onChanged: _onWithdrawFieldChanged,
                             ),
                             Spacing.v10,
                             _withdrawTextField(
@@ -1892,6 +1846,7 @@ class _WalletViewState extends State<WalletView> {
                               hint: 'Optional if UPI is entered',
                               icon: Icons.confirmation_number_outlined,
                               textCapitalization: TextCapitalization.characters,
+                              onChanged: _onWithdrawFieldChanged,
                             ),
                             Spacing.v16,
                             _withdrawHistoryPreview(),
@@ -1900,7 +1855,10 @@ class _WalletViewState extends State<WalletView> {
                       ),
                     ),
                   ),
-                  Obx(() => _withdrawSubmitButton()),
+                  ValueListenableBuilder<int>(
+                    valueListenable: _withdrawFieldsRevision,
+                    builder: (_, __, ___) => Obx(() => _withdrawSubmitButton()),
+                  ),
                 ],
               ),
             ),
@@ -1962,49 +1920,89 @@ class _WalletViewState extends State<WalletView> {
     );
   }
 
+  void _onWithdrawFieldChanged(String _) {
+    _withdrawFieldsRevision.value++;
+  }
+
+  bool get _hasWithdrawPayoutDetails {
+    final hasUpi = _withdrawUpiController.text.trim().isNotEmpty;
+    final hasBank =
+        _withdrawAccountController.text.trim().isNotEmpty &&
+        _withdrawIfscController.text.trim().isNotEmpty;
+    return hasUpi || hasBank;
+  }
+
+  String? get _withdrawBlockedReason {
+    if (controller.selectedWithdrawTier.value == null) {
+      return 'Select an amount to continue.';
+    }
+    if (!_hasWithdrawPayoutDetails) {
+      return 'Enter a UPI ID, or a bank account number with IFSC.';
+    }
+    return null;
+  }
+
   Widget _withdrawSubmitButton() {
     final busy = controller.isSubmittingWithdrawal.value;
-    final enabled = !busy && controller.isEligibleForWithdrawThisWeek.value;
+    final eligible = controller.isEligibleForWithdrawThisWeek.value;
+    // Read the tier so the button updates when an amount is selected.
+    controller.selectedWithdrawTier.value;
+    final blockedReason = eligible ? _withdrawBlockedReason : null;
+    final enabled = !busy && eligible && blockedReason == null;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       decoration: const BoxDecoration(
         color: AppLightUi.card,
         border: Border(top: BorderSide(color: AppLightUi.border)),
       ),
-      child: SizedBox(
-        width: double.infinity,
-        height: 48,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            gradient: enabled ? AppLightUi.ctaGradient : null,
-            color: enabled ? null : AppLightUi.border,
-          ),
-          child: TextButton(
-            onPressed: enabled ? _submitWithdrawRequest : null,
-            style: TextButton.styleFrom(
-              backgroundColor: Colors.transparent,
-              disabledBackgroundColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (blockedReason != null) ...[
+            AppText(
+              text: blockedReason,
+              fontSize: TextStyles.k12FontSize,
+              color: AppLightUi.subtitle,
+              align: TextAlign.center,
+            ),
+            Spacing.v8,
+          ],
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
+                gradient: enabled ? AppLightUi.ctaGradient : null,
+                color: enabled ? null : AppLightUi.border,
+              ),
+              child: TextButton(
+                onPressed: enabled ? _submitWithdrawRequest : null,
+                style: TextButton.styleFrom(
+                  backgroundColor: Colors.transparent,
+                  disabledBackgroundColor: Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: kColorWhite,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : SemiBoldText(
+                        text: 'Submit Request',
+                        fontSize: TextStyles.k14FontSize,
+                        color: enabled ? kColorWhite : AppLightUi.muted,
+                      ),
               ),
             ),
-            child: busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      color: kColorWhite,
-                      strokeWidth: 2,
-                    ),
-                  )
-                : SemiBoldText(
-                    text: 'Submit Request',
-                    fontSize: TextStyles.k14FontSize,
-                    color: enabled ? kColorWhite : AppLightUi.muted,
-                  ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -2093,7 +2091,7 @@ class _WalletViewState extends State<WalletView> {
     );
   }
 
-  Widget _withdrawTierGrid() {
+  Widget _withdrawTierGrid({VoidCallback? onSelected}) {
     final tiers = controller.allowedWithdrawTiers.toList();
     if (tiers.isEmpty) {
       return AppText(
@@ -2112,7 +2110,10 @@ class _WalletViewState extends State<WalletView> {
           children: tiers.map((tier) {
             final selected = controller.selectedWithdrawTier.value == tier;
             return GestureDetector(
-              onTap: () => controller.selectWithdrawTier(tier),
+              onTap: () {
+                controller.selectWithdrawTier(tier);
+                onSelected?.call();
+              },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
                 width: width,
@@ -2149,11 +2150,13 @@ class _WalletViewState extends State<WalletView> {
     required IconData icon,
     TextInputType? keyboardType,
     TextCapitalization textCapitalization = TextCapitalization.none,
+    ValueChanged<String>? onChanged,
   }) {
     return TextField(
       controller: controller,
       keyboardType: keyboardType,
       textCapitalization: textCapitalization,
+      onChanged: onChanged,
       style: TextStyles.kRegularPoppins(
         fontSize: TextStyles.k12FontSize,
         colors: AppLightUi.title,
@@ -2190,11 +2193,27 @@ class _WalletViewState extends State<WalletView> {
   }
 
   Widget _withdrawHistoryPreview() {
+    final items = controller.withdrawHistory.take(3).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: AppLightUi.iconTileDecoration(
+                AppLightUi.violet,
+                radius: 9,
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.receipt_long_rounded,
+                size: 16,
+                color: AppLightUi.violet,
+              ),
+            ),
+            Spacing.h8,
             const Expanded(
               child: SemiBoldText(
                 text: 'Recent requests',
@@ -2207,96 +2226,188 @@ class _WalletViewState extends State<WalletView> {
                 width: 14,
                 height: 14,
                 child: CircularProgressIndicator(
-                  color: kColorWalletAmount,
+                  color: AppLightUi.violet,
                   strokeWidth: 2,
                 ),
               ),
           ],
         ),
-        Spacing.v10,
-        if (controller.withdrawHistory.isEmpty)
-          AppText(
-            text: 'No withdrawal request yet.',
-            fontSize: TextStyles.k12FontSize,
-            color: AppLightUi.subtitle,
-          )
+        Spacing.v12,
+        if (items.isEmpty)
+          _withdrawHistoryEmpty()
         else
-          Column(
-            children: controller.withdrawHistory
-                .take(3)
-                .map(
-                  (item) => Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppLightUi.cardSoft,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SemiBoldText(
-                                text:
-                                    '${controller.withdrawCurrencySymbol.value}${item.amount % 1 == 0 ? item.amount.toInt() : item.amount}',
-                                fontSize: TextStyles.k12FontSize,
-                                color: AppLightUi.title,
-                              ),
-                              Spacing.v2,
-                              AppText(
-                                text: _withdrawHistorySubtitle(item),
-                                fontSize: TextStyles.k10FontSize,
-                                color: AppLightUi.subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                        _withdrawStatusChip(item.status),
-                      ],
-                    ),
-                  ),
-                )
-                .toList(),
-          ),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) Spacing.v10,
+            _withdrawHistoryTile(items[i]),
+          ],
       ],
     );
   }
 
-  String _withdrawHistorySubtitle(dynamic item) {
-    final id = item.transactionId.toString();
-    final requestedAt = item.requestedAt;
-    final dateText = requestedAt == null
-        ? ''
-        : '${requestedAt.day.toString().padLeft(2, '0')}/${requestedAt.month.toString().padLeft(2, '0')}/${requestedAt.year}';
-    if (id.isEmpty) return dateText;
-    if (dateText.isEmpty) return id;
-    return '$id • $dateText';
+  Widget _withdrawHistoryEmpty() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppLightUi.violet.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.hourglass_empty_rounded,
+              color: AppLightUi.violet,
+              size: 20,
+            ),
+          ),
+          Spacing.h12,
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SemiBoldText(
+                  text: 'No requests yet',
+                  fontSize: TextStyles.k12FontSize,
+                  color: AppLightUi.title,
+                ),
+                SizedBox(height: 2),
+                AppText(
+                  text: 'Your cash-out requests will show up here.',
+                  fontSize: TextStyles.k10FontSize,
+                  color: AppLightUi.subtitle,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
-  Widget _withdrawStatusChip(String status) {
-    final normalized = status.toUpperCase();
-    final color = normalized == 'APPROVED'
-        ? Colors.green
-        : normalized == 'REJECTED'
-        ? Colors.redAccent
-        : Colors.orangeAccent;
+  Widget _withdrawHistoryTile(WithdrawHistoryItem item) {
+    final tone = _withdrawStatusTone(item.status);
+    final whole = item.amount % 1 == 0;
+    final amountText = whole ? item.amount.toInt().toString() : '${item.amount}';
+    final dateText = _withdrawHistoryDate(item);
+    return GlossyDatingCard(
+      radius: 16,
+      borderWidth: 1.2,
+      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+      fill: AppLightUi.cardSoft,
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: AppLightUi.iconTileDecoration(tone.color, radius: 12),
+            alignment: Alignment.center,
+            child: Icon(tone.icon, color: tone.color, size: 20),
+          ),
+          Spacing.h10,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SemiBoldText(
+                  text:
+                      '${controller.withdrawCurrencySymbol.value}$amountText',
+                  fontSize: TextStyles.k14FontSize,
+                  color: AppLightUi.title,
+                ),
+                if (dateText.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  AppText(
+                    text: dateText,
+                    fontSize: TextStyles.k10FontSize,
+                    color: AppLightUi.subtitle,
+                    maxLines: 1,
+                  ),
+                ],
+                if (item.transactionId.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  AppText(
+                    text: _shortWithdrawId(item.transactionId),
+                    fontSize: TextStyles.k10FontSize,
+                    color: AppLightUi.muted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Spacing.h8,
+          _withdrawStatusChip(tone),
+        ],
+      ),
+    );
+  }
+
+  String _withdrawHistoryDate(WithdrawHistoryItem item) {
+    final requestedAt = item.requestedAt;
+    if (requestedAt == null) return '';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${requestedAt.day} ${months[requestedAt.month - 1]} ${requestedAt.year}';
+  }
+
+  String _shortWithdrawId(String id) {
+    if (id.length <= 14) return id;
+    return '${id.substring(0, 8)}…${id.substring(id.length - 4)}';
+  }
+
+  _WithdrawStatusTone _withdrawStatusTone(String status) {
+    final normalized = status.trim().toUpperCase();
+    if (normalized == 'APPROVED') {
+      return const _WithdrawStatusTone(
+        Color(0xFF12B76A),
+        Icons.check_circle_rounded,
+        'Approved',
+      );
+    }
+    if (normalized == 'REJECTED') {
+      return const _WithdrawStatusTone(
+        AppLightUi.rose,
+        Icons.cancel_rounded,
+        'Rejected',
+      );
+    }
+    final label = normalized.isEmpty
+        ? 'Pending'
+        : '${normalized[0]}${normalized.substring(1).toLowerCase()}';
+    return _WithdrawStatusTone(
+      AppLightUi.gold,
+      Icons.schedule_rounded,
+      label,
+    );
+  }
+
+  Widget _withdrawStatusChip(_WithdrawStatusTone tone) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(10),
+        color: tone.color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: tone.color.withValues(alpha: 0.38)),
       ),
       child: SemiBoldText(
-        text: normalized,
+        text: tone.label,
         fontSize: TextStyles.k10FontSize,
-        color: color,
+        color: tone.color,
       ),
     );
   }
@@ -2341,119 +2452,35 @@ class _WalletViewState extends State<WalletView> {
     _withdrawAccountController.clear();
     _withdrawIfscController.clear();
     Get.back();
-    Get.dialog(
-      Dialog(
-        backgroundColor: AppLightUi.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.check_circle_rounded,
-                color: Colors.green,
-                size: 58,
-              ),
-              Spacing.v16,
-              const SemiBoldText(
-                text: 'Request Submitted',
-                fontSize: TextStyles.k18FontSize,
-                color: AppLightUi.title,
-              ),
-              Spacing.v8,
-              AppText(
-                text:
-                    'Withdrawal request ${result.transactionId} is ${result.status.toLowerCase()}.',
-                fontSize: TextStyles.k12FontSize,
-                color: AppLightUi.subtitle,
-                align: TextAlign.center,
-              ),
-              Spacing.v20,
-              SizedBox(
-                width: double.infinity,
-                height: 42,
-                child: TextButton(
-                  onPressed: Get.back,
-                  style: TextButton.styleFrom(
-                    backgroundColor: kColorPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: const SemiBoldText(
-                    text: 'Done',
-                    fontSize: TextStyles.k14FontSize,
-                    color: kColorWhite,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    CommonAppDialog.showGet(
+      title: 'Request Submitted',
+      message:
+          'Withdrawal request ${result.transactionId} is ${result.status.toLowerCase()}.',
+      icon: Icons.check_circle_rounded,
+      iconAccent: const Color(0xFF3DDC97),
+      actions: const [
+        CommonAppDialogAction(label: 'Done', isPrimary: true),
+      ],
     );
   }
 
   void _showWithdrawErrorDialog(String message) {
-    Get.dialog(
-      Dialog(
-        backgroundColor: AppLightUi.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 58,
-                height: 58,
-                decoration: BoxDecoration(
-                  color: Colors.redAccent.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.error_outline_rounded,
-                  color: Colors.redAccent,
-                  size: 34,
-                ),
-              ),
-              Spacing.v16,
-              const SemiBoldText(
-                text: 'Withdrawal Failed',
-                fontSize: TextStyles.k18FontSize,
-                color: AppLightUi.title,
-              ),
-              Spacing.v8,
-              AppText(
-                text: message,
-                fontSize: TextStyles.k12FontSize,
-                color: AppLightUi.subtitle,
-                align: TextAlign.center,
-              ),
-              Spacing.v20,
-              SizedBox(
-                width: double.infinity,
-                height: 42,
-                child: TextButton(
-                  onPressed: Get.back,
-                  style: TextButton.styleFrom(
-                    backgroundColor: kColorPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: const SemiBoldText(
-                    text: 'Okay',
-                    fontSize: TextStyles.k14FontSize,
-                    color: kColorWhite,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    CommonAppDialog.showGet(
+      title: 'Withdrawal Failed',
+      message: message,
+      icon: Icons.error_outline_rounded,
+      iconAccent: AdminAgencyUi.rose,
+      actions: const [
+        CommonAppDialogAction(label: 'Okay', isPrimary: true),
+      ],
     );
   }
+}
+
+class _WithdrawStatusTone {
+  const _WithdrawStatusTone(this.color, this.icon, this.label);
+
+  final Color color;
+  final IconData icon;
+  final String label;
 }

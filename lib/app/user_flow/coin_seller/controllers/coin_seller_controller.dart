@@ -20,7 +20,7 @@ import 'package:qobo_one_live/repo/coin_seller/coin_seller_repo.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
 
-enum CoinSellerScreenState { checking, apply, pending, approved }
+enum CoinSellerScreenState { checking, apply, pending, approved, unavailable }
 
 enum CoinSellerTransactionFilter { all, completed, reversed }
 
@@ -47,6 +47,7 @@ class CoinSellerController extends GetxController {
   final reversingSaleId = ''.obs;
 
   final sellerLabel = ''.obs;
+  final hubError = ''.obs;
   final availableCoins = 0.obs;
   final totalRevenue = 0.0.obs;
   final totalCoinsSold = 0.obs;
@@ -63,6 +64,19 @@ class CoinSellerController extends GetxController {
 
   /// Buyer chosen from the searchable user list.
   final selectedBuyer = Rxn<SocialUserCard>();
+
+  /// Staff open Merchant Hub directly. Coin-seller apply / pending stays unchanged.
+  bool get opensMerchantHubDirectly {
+    if (!Get.isRegistered<UserSessionController>()) return false;
+    switch (Get.find<UserSessionController>().effectiveRole) {
+      case 'super_admin':
+      case 'agency':
+      case 'host':
+        return true;
+      default:
+        return false;
+    }
+  }
 
   String get selectedBuyerId => selectedBuyer.value?.id.trim() ?? '';
   String get selectedBuyerName =>
@@ -161,12 +175,22 @@ class CoinSellerController extends GetxController {
     isLoadingDashboard.value = false;
 
     if (isSellerPortalUnauthorized(response)) {
+      if (opensMerchantHubDirectly) {
+        _showHubUnavailable('Please sign in again to open Merchant Hub.');
+        return;
+      }
       screenState.value = CoinSellerScreenState.apply;
       _showError('Please sign in again to manage coin seller.');
       return;
     }
 
     if (isSellerPortalForbidden(response)) {
+      if (opensMerchantHubDirectly) {
+        _showHubUnavailable(
+          sellerPortalMessage(response, 'Unable to open Merchant Hub.'),
+        );
+        return;
+      }
       final pending = await _wasApplyMarkedPending();
       screenState.value = pending
           ? CoinSellerScreenState.pending
@@ -179,6 +203,12 @@ class CoinSellerController extends GetxController {
       if (CoinSellerDevConfig.bypassAuthForFlowTest) {
         _applyDashboard(_placeholderDashboard());
         screenState.value = CoinSellerScreenState.approved;
+        return;
+      }
+      if (opensMerchantHubDirectly) {
+        _showHubUnavailable(
+          sellerPortalMessage(response, 'Unable to open Merchant Hub.'),
+        );
         return;
       }
       final pending = await _wasApplyMarkedPending();
@@ -194,6 +224,7 @@ class CoinSellerController extends GetxController {
     }
 
     await _markApplyPending(false);
+    hubError.value = '';
     _applyDashboard(dashboard);
     screenState.value = CoinSellerScreenState.approved;
     await loadTransactions(refresh: true, isShowLoader: false);
@@ -404,6 +435,10 @@ class CoinSellerController extends GetxController {
     isTransferring.value = false;
 
     if (isSellerPortalForbidden(response)) {
+      if (opensMerchantHubDirectly) {
+        _showError(sellerPortalMessage(response, 'Unable to transfer coins.'));
+        return;
+      }
       screenState.value = CoinSellerScreenState.apply;
       _showError('Seller access was revoked. Please re-apply if needed.');
       return;
@@ -476,6 +511,11 @@ class CoinSellerController extends GetxController {
     }
     await loadDashboard(isShowLoader: false);
     _showSuccess('Sale reversed successfully.');
+  }
+
+  void _showHubUnavailable(String message) {
+    hubError.value = message;
+    screenState.value = CoinSellerScreenState.unavailable;
   }
 
   SellerDashboardData _placeholderDashboard() {
