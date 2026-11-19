@@ -1,3 +1,4 @@
+import 'package:qobo_one_live/services/firebase/android_update_gate.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:qobo_one_live/services/payment/google_play_billing_service.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,20 @@ Future<void> main() async {
   PushNotificationBootstrap.registerBackgroundHandler();
 
   await FirebaseBootstrap.tryInitialize();
+  if (await requiresAndroidUpdate()) {
+    runApp(
+      AndroidUpdateGate(
+        check: requiresAndroidUpdate,
+        update: openAndroidUpdate,
+        onAllowed: _startQobo,
+      ),
+    );
+    return;
+  }
+  await _startQobo();
+}
+
+Future<void> _startQobo() async {
   await PushNotificationBootstrap.tryInitialize();
 
   runApp(
