@@ -913,4 +913,7 @@ class SudEndpoints {
 
   /// POST /api/v1/sud/get-code
   static const String getCode = '/api/v1/sud/get-code';
+
+  /// POST /api/v1/sud/order — bring chips into the open game.
+  static const String order = '/api/v1/sud/order';
 }

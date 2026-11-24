@@ -45,26 +45,41 @@ class SuperAdminSettingsTabView extends StatelessWidget {
                               Positioned(
                                 right: -4,
                                 bottom: -2,
-                                child: Container(
-                                  padding: const EdgeInsets.all(3),
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: SuperAdminUi.goldButtonGradient,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: SuperAdminUi.gold.withValues(
-                                          alpha: 0.35,
-                                        ),
-                                        blurRadius: 8,
+                                child: Obx(() {
+                                  final busy = Get.find<
+                                          SuperAdminBottomNavController>()
+                                      .isUpdatingProfilePicture
+                                      .value;
+                                  return Material(
+                                    color: SuperAdminUi.gold,
+                                    shape: const CircleBorder(),
+                                    child: InkWell(
+                                      customBorder: const CircleBorder(),
+                                      onTap: busy
+                                          ? null
+                                          : () => Get.find<
+                                                  SuperAdminBottomNavController>()
+                                              .onEditProfilePicture(context),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: busy
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child: CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: Color(0xFF1A1200),
+                                                ),
+                                              )
+                                            : const Icon(
+                                                Icons.edit_rounded,
+                                                size: 14,
+                                                color: Color(0xFF1A1200),
+                                              ),
                                       ),
-                                    ],
-                                  ),
-                                  child: const Icon(
-                                    Icons.workspace_premium_rounded,
-                                    size: 12,
-                                    color: Color(0xFF1A1200),
-                                  ),
-                                ),
+                                    ),
+                                  );
+                                }),
                               ),
                             ],
                           ),

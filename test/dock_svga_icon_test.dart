@@ -13,7 +13,9 @@ void main() {
       DockSvgaIcon.lucky,
       DockSvgaIcon.emoji,
       DockSvgaIcon.games,
-      ...sudGames.map((game) => game.svgaAsset),
+      ...sudGames
+          .where((game) => game.hasAnimation)
+          .map((game) => game.svgaAsset),
     ]) {
       final bytes = File(path).readAsBytesSync();
       final movie = await SVGAParser.shared.decodeFromBuffer(bytes);

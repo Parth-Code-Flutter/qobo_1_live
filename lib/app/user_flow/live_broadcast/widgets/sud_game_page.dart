@@ -40,17 +40,30 @@ class _SudGamePageState extends State<SudGamePage> with WidgetsBindingObserver {
   String? _error;
   var _loading = true;
   var _closed = false;
+  var _coins = 0;
+  var _coinsSynced = false;
+  Future<void> _walletChain = Future<void>.value();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _events = SudGIPFSMGameDelegate(
+      onGameLoadingProgress: (stage, retCode, progress) {
+        if (retCode != 0 || _closed) return;
+        if (stage == 3 || progress >= 100) _armCoinSync();
+      },
       onGameStarted: () {
         if (!mounted || _closed) return;
         setState(() => _loading = false);
+        _coinsSynced = false;
+        _armCoinSync();
       },
       onExpireCode: (_) => unawaited(_refreshCode()),
+      onGameStateChange: (state, dataJson) {
+        _armCoinSync();
+        _afterWallet(() => _onGameState(state, dataJson));
+      },
     );
     final mobile =
         defaultTargetPlatform == TargetPlatform.android ||
@@ -81,10 +94,12 @@ class _SudGamePageState extends State<SudGamePage> with WidgetsBindingObserver {
         _fail('Could not start the game. The room is still open.');
         return;
       }
-      final init = await SudGipPlugin.initSDK(
+      _coins = login.coins;
+      final init = await SudGipPlugin.initSDKWithEnv(
         login.appId,
         login.appKey,
         widget.userId,
+        true,
       );
       if (!mounted || _closed) return;
       if (_resultCode(init) != 0) {
@@ -108,7 +123,9 @@ class _SudGamePageState extends State<SudGamePage> with WidgetsBindingObserver {
       if (!mounted || _closed) return;
       if (_resultCode(loaded) != 0) {
         _fail('This game could not start. The room is still open.');
+        return;
       }
+      _armCoinSync();
     } catch (_) {
       if (!mounted || _closed) return;
       _fail('This game could not start. The room is still open.');
@@ -120,9 +137,95 @@ class _SudGamePageState extends State<SudGamePage> with WidgetsBindingObserver {
     if (viewId == null || _closed) return;
     final login = await _repo.fetchCode();
     if (login == null || _closed) return;
+    _coins = login.coins;
     try {
       await SudGipPlugin.updateCode(viewId, login.code);
     } catch (_) {}
+    await _pushScore();
+  }
+
+  /// Sends the get-code balance into the game once it can accept state.
+  /// Repeated calls are safe. The fishing counter stays at 0 until this lands.
+  void _armCoinSync() {
+    if (_closed || _viewId == null || _coinsSynced) return;
+    _coinsSynced = true;
+    _afterWallet(_enterTable);
+    for (final delay in const [
+      Duration(milliseconds: 400),
+      Duration(milliseconds: 1200),
+    ]) {
+      Future<void>.delayed(delay, () {
+        if (_closed) return;
+        _afterWallet(_pushScore);
+      });
+    }
+  }
+
+  /// Runs wallet updates one at a time so a chip tap cannot overwrite the
+  /// balance that was just sent into the game.
+  void _afterWallet(Future<void> Function() action) {
+    _walletChain = _walletChain.then((_) async {
+      try {
+        await action();
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _notify(String state, Map<String, Object> data) async {
+    final viewId = _viewId;
+    if (viewId == null || _closed) return;
+    try {
+      await SudGipPlugin.notifyStateChange(viewId, state, jsonEncode(data));
+    } catch (_) {}
+  }
+
+  Future<void> _pushScore() {
+    return _notify('app_common_game_score', {'score': _coins});
+  }
+
+  /// Puts this player in a seat, ready, then playing, and shows their coins.
+  Future<void> _enterTable() async {
+    await _pushScore();
+    await _notify('app_common_self_in', {'isIn': true, 'seatIndex': -1});
+    await _notify('app_common_self_ready', {'isReady': true});
+    await _notify('app_common_self_playing', {'isPlaying': true});
+  }
+
+  Future<void> _onGameState(String state, String dataJson) async {
+    if (_closed) return;
+    switch (state) {
+      case 'mg_common_game_get_score':
+        await _pushScore();
+        return;
+      case 'mg_common_game_create_order':
+        await _placeOrder(dataJson);
+        return;
+      case 'mg_common_self_click_join_btn':
+        await _notify('app_common_self_in', {'isIn': true, 'seatIndex': -1});
+        return;
+      case 'mg_common_self_click_ready_btn':
+        await _notify('app_common_self_ready', {'isReady': true});
+        return;
+      case 'mg_common_self_click_start_btn':
+        await _notify('app_common_self_playing', {'isPlaying': true});
+        return;
+      case 'mg_common_game_set_score':
+        return;
+      default:
+        return;
+    }
+  }
+
+  Future<void> _placeOrder(String dataJson) async {
+    final order = SudChipOrder.tryParse(dataJson);
+    if (order == null) {
+      await _pushScore();
+      return;
+    }
+    final remaining = await _repo.placeOrder(order);
+    if (_closed) return;
+    if (remaining != null) _coins = remaining;
+    await _pushScore();
   }
 
   void _fail(String message) {

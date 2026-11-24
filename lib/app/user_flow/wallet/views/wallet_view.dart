@@ -276,6 +276,7 @@ class _WalletViewState extends State<WalletView> {
   }
 
   Widget _balanceOverviewCard() {
+    final showCoins = widget.openWithdrawOnLoad;
     return GlossyDatingCard(
       radius: 18,
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
@@ -283,35 +284,20 @@ class _WalletViewState extends State<WalletView> {
         builder: (context, constraints) {
           final orb = constraints.maxWidth < 330 ? 42.0 : 52.0;
           return Obx(
-            () => Row(
-              children: [
-                Expanded(
-                  child: _topBalanceItem(
-                    title: 'My Coins',
-                    value: controller.coinBalance.value,
-                    accent: kColorWalletAmount,
-                    orbSize: orb,
-                    icon: AppCoinIcon(
-                      size: orb * 0.58,
-                      color: kColorWalletAmount,
-                    ),
-                  ),
-                ),
-                Container(width: 1, height: 44, color: AppLightUi.border),
-                Expanded(
-                  child: _topBalanceItem(
-                    title: 'My Diamonds',
-                    value: controller.diamondBalance.value,
-                    accent: AppLightUi.cyan,
-                    orbSize: orb,
-                    icon: Icon(
+            () => _topBalanceItem(
+              title: showCoins ? 'My Coins' : 'My Diamonds',
+              value: showCoins
+                  ? controller.coinBalance.value
+                  : controller.diamondBalance.value,
+              accent: showCoins ? kColorWalletAmount : AppLightUi.cyan,
+              orbSize: orb,
+              icon: showCoins
+                  ? AppCoinIcon(size: orb * 0.58, color: kColorWalletAmount)
+                  : Icon(
                       Icons.diamond_rounded,
                       size: orb * 0.52,
                       color: AppLightUi.cyan,
                     ),
-                  ),
-                ),
-              ],
             ),
           );
         },
