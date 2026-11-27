@@ -9,6 +9,7 @@ import 'package:qobo_one_live/generated/locales.g.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/firebase/firebase_bootstrap.dart';
 import 'package:qobo_one_live/services/firebase/push_notification_bootstrap.dart';
+import 'package:qobo_one_live/services/pip/android_pip.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/alert_message_utils/alert_message_utils.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
@@ -66,6 +67,7 @@ Future<void> _startQobo() async {
                 }
               }),
               getPages: AppPages.routes,
+              routingCallback: (routing) => AndroidPip.onRoute(routing?.current),
               // Localization setup aligned with reference project style.
               translationsKeys: AppTranslation.translations,
               locale: const Locale('en', 'US'),

@@ -13,6 +13,7 @@ import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
 import 'package:qobo_one_live/services/gifts/gift_catalog_store.dart';
+import 'package:qobo_one_live/services/pip/android_pip.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/services/session/session_earnings_tracker.dart';
 import 'package:qobo_one_live/services/chat/chat_inbox_preview.dart';
@@ -242,6 +243,8 @@ class ChatVoiceCallController extends GetxController
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _screenCaptureLocked) {
+      // PiP clears the secure flag so the window is not black, then restores it.
+      if (AndroidPip.isInPip.value) return;
       unawaited(ScreenCaptureGuard.reapply());
     }
   }

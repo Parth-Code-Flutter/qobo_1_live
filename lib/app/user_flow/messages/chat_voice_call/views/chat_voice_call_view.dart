@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/constants/icon_constants.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/gift_icon_widget.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
+import 'package:qobo_one_live/utils/app_widgets/android_pip_chrome.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/beauty_filter_dock.dart';
 import 'package:qobo_one_live/constants/zego_config.dart';
@@ -99,13 +101,22 @@ class ChatVoiceCallView extends GetView<ChatVoiceCallController> {
                 },
               ),
             ),
-            if (isVideo)
-              const _VideoCallBottomChrome()
-            else ...[
-              const _VoiceCallPortraitStage(),
-              const _VoiceReceiverPreviewCard(),
-            ],
-            const _CallTopOverlay(),
+            PipOffstage(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (isVideo)
+                    const _VideoCallBottomChrome()
+                  else ...[
+                    const _VoiceCallPortraitStage(),
+                    const _VoiceReceiverPreviewCard(),
+                  ],
+                  const _CallTopOverlay(),
+                ],
+              ),
+            ),
+            const CallAndroidPipCover(),
+            AndroidPipRouteArm(video: isVideo),
           ],
         ),
       );
@@ -155,7 +166,8 @@ class ChatVoiceCallView extends GetView<ChatVoiceCallController> {
           ),
         )
         ..bottomMenuBar = bottomBar
-        ..device = device;
+        ..device = device
+        ..pip.enableWhenBackground = !Platform.isAndroid;
     }
 
     return ZegoUIKitPrebuiltCallConfig.oneOnOneVoiceCall()
@@ -174,7 +186,8 @@ class ChatVoiceCallView extends GetView<ChatVoiceCallController> {
       ..audioVideoView.showWaitingCallAcceptAudioVideoView = false
       ..audioVideoView.containerBuilder = _buildHiddenVoiceAudioContainer
       ..bottomMenuBar = bottomBar
-      ..device = device;
+      ..device = device
+      ..pip.enableWhenBackground = !Platform.isAndroid;
   }
 
   Widget? _buildHiddenVoiceAudioContainer(

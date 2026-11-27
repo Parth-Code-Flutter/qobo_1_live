@@ -25,6 +25,10 @@ abstract final class ScreenCaptureGuard {
   /// How many active "protect" requests are outstanding.
   static int _lockCount = 0;
 
+  /// Picture-in-picture cannot show a window that has [FLAG_SECURE] set.
+  /// The lock count stays so protection comes back when PiP closes.
+  static bool _suspended = false;
+
   /// Delayed re-applies so late-created Zego SurfaceViews get marked secure.
   static final List<Timer> _reapplyTimers = [];
 
@@ -61,8 +65,25 @@ abstract final class ScreenCaptureGuard {
 
   /// Re-apply while still locked (app resume, late PlatformViews, etc.).
   static Future<void> reapply() async {
+    if (_lockCount <= 0 || _suspended) return;
+    await _apply(protected: true);
+  }
+
+  /// Drop the secure flag for the time the Android PiP window is visible.
+  static Future<void> suspend() async {
+    if (_suspended) return;
+    _suspended = true;
+    _cancelSurfaceReapply();
+    await _apply(protected: false);
+  }
+
+  /// Restore screenshot blocking after PiP, if a call still holds the lock.
+  static Future<void> resume() async {
+    if (!_suspended) return;
+    _suspended = false;
     if (_lockCount <= 0) return;
     await _apply(protected: true);
+    _scheduleSurfaceReapply();
   }
 
   /// Force-clear the lock (e.g. app lifecycle edge cases). Prefer [disable].
@@ -75,6 +96,7 @@ abstract final class ScreenCaptureGuard {
   /// Hits both the pub plugin and our native channel (belt-and-suspenders).
   static Future<bool> _apply({required bool protected}) async {
     if (kIsWeb) return false;
+    if (_suspended && protected) return true;
 
     var anyOk = false;
 

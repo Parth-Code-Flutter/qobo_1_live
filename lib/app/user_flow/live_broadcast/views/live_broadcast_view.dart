@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/constants/icon_constants.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/constants/zego_config.dart';
+import 'package:qobo_one_live/services/pip/android_pip.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
+import 'package:qobo_one_live/utils/app_widgets/android_pip_chrome.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/dock_gift_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/dock_pk_icon.dart';
@@ -57,22 +60,24 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
           Obx(() {
             final pkActive = controller.isInRoomPkActive;
             final cameraEnabled = !controller.isCameraOff.value;
+            final pip = AndroidPip.isInPip.value;
             return Stack(
               fit: StackFit.expand,
               children: [
                 // Keep Zego live engine mounted; hide full-screen host feed during PK.
+                // PiP shows that same feed so the window is not an empty PK layout.
                 Positioned.fill(
                   child: IgnorePointer(
-                    ignoring: pkActive,
+                    ignoring: pkActive && !pip,
                     child: Opacity(
-                      opacity: pkActive ? 0 : 1,
+                      opacity: (pkActive && !pip) ? 0 : 1,
                       child: _buildMainVideoBackground(
                         cameraEnabled: cameraEnabled,
                       ),
                     ),
                   ),
                 ),
-                if (pkActive)
+                if (pkActive && !pip)
                   const Positioned.fill(child: LiveRoomPkBattleBackdrop()),
               ],
             );
@@ -84,17 +89,20 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
             return Positioned.fill(child: _buildAudioRoomStage());
           }),
           Obx(() {
-            if (controller.isInRoomPkActive) {
+            if (controller.isInRoomPkActive || AndroidPip.isInPip.value) {
               return const SizedBox.shrink();
             }
             return const Positioned.fill(child: _LiveOverlayScrim());
           }),
           if (controller.isLiveStreamingSession)
-            Positioned.fill(child: LiveHeartReactionLayer()),
-          SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+            Positioned.fill(
+              child: PipOffstage(child: LiveHeartReactionLayer()),
+            ),
+          PipOffstage(
+            child: SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                 Obx(() {
                   // During PK the stage owns top chrome (logo / gifters / tug bar).
                   if (controller.isInRoomPkActive) {
@@ -119,6 +127,9 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
               ],
             ),
           ),
+          ),
+          AndroidPipRouteArm(video: controller.isLiveStreamingSession),
+          const RoomAndroidPipCover(),
         ],
       ),
     );
@@ -159,8 +170,12 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
         ),
         // Audio + video party rooms share the same seat grid overlay
         // (host on seat 1, empty seats, invite / request / floor strip).
-        const Positioned.fill(child: AudioRoomStageOverlay()),
+        // Kept mounted while PiP is up so seats are unchanged on the way back.
+        const Positioned.fill(
+          child: PipOffstage(child: AudioRoomStageOverlay()),
+        ),
         Obx(() {
+          if (AndroidPip.isInPip.value) return const SizedBox.shrink();
           final canOpenCall =
               controller.canOpenZego && controller.roomId.value.isNotEmpty;
           if (canOpenCall) return const SizedBox.shrink();
@@ -169,6 +184,8 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
           }
           return _buildAudioRoomConnectionBanner();
         }),
+        const AndroidPipRouteArm(video: false),
+        const RoomAndroidPipCover(),
       ],
     );
   }
@@ -298,6 +315,12 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
         // Custom AudioRoomStageOverlay owns mic / cam / gift / leave.
         buttons: const [],
       );
+
+    // Android PiP is armed by [AndroidPip], not Zego, so party-room chrome
+    // can collapse to the small card without Zego also shrinking the activity.
+    if (Platform.isAndroid) {
+      config.pip.enableWhenBackground = false;
+    }
 
     return config;
   }
