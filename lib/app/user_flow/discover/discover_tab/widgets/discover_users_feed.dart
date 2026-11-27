@@ -7,6 +7,7 @@ import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
 import 'package:qobo_one_live/utils/app_widgets/live_session_badge.dart';
 import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
+import 'package:qobo_one_live/utils/geo/country_flag_utils.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
@@ -398,37 +399,40 @@ class _CardBottomOverlay extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      // Long labels (Super Admin, Coin Seller) must shrink
-                      // inside the narrow grid column instead of overflowing.
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: RoleBadge(
-                            role: user.role,
-                            userId: user.id,
-                            compact: true,
-                          ),
-                        ),
+                  // Long labels (Super Admin, Coin Seller) must shrink
+                  // inside the narrow grid column instead of overflowing.
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: RoleBadge(
+                        role: user.role,
+                        userId: user.id,
+                        compact: true,
                       ),
-                      if (location.isNotEmpty) ...[
-                        const SizedBox(width: 6),
+                    ),
+                  ),
+                  if (location.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        _CountryFlagMark(country: location, compact: compact),
+                        const SizedBox(width: 4),
                         Flexible(
                           child: AppText(
                             text: location,
                             fontSize: compact
                                 ? TextStyles.k10FontSize
                                 : TextStyles.k12FontSize,
-                            color: kColorWhite.withValues(alpha: 0.78),
+                            color: kColorWhite.withValues(alpha: 0.92),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
-                    ],
-                  ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -473,6 +477,31 @@ class _CardBottomOverlay extends StatelessWidget {
 
   static String _locationLine(SocialUserCard user) {
     return user.country.trim();
+  }
+}
+
+/// Flag emoji when the country is known, otherwise a small globe.
+class _CountryFlagMark extends StatelessWidget {
+  const _CountryFlagMark({required this.country, required this.compact});
+
+  final String country;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final flag = CountryFlagUtils.emojiFor(country);
+    final size = compact ? 13.0 : 15.0;
+    if (flag == null) {
+      return Icon(
+        Icons.public_rounded,
+        size: size - 2,
+        color: kColorWhite.withValues(alpha: 0.9),
+      );
+    }
+    return Text(
+      flag,
+      style: TextStyle(fontSize: size, height: 1),
+    );
   }
 }
 

@@ -23,13 +23,13 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppLightUi.bg,
-      appBar: const CommonAppBarWidget(
-        title: 'Transaction History',
+      appBar: CommonAppBarWidget(
+        title: controller.screenTitle,
         useMaterialAppBar: true,
       ),
       body: Column(
         children: [
-          _segmentedTabs(),
+          if (controller.showsFullLedger) _segmentedTabs(),
           Expanded(
             child: Obx(() {
               if (controller.isLoading.value) {
@@ -38,14 +38,16 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
                 );
               }
 
-              final isCoins = controller.selectedTab.value == 0;
+              final isCoins =
+                  controller.scope.value != WalletHistoryScope.all ||
+                  controller.selectedTab.value == 0;
               final list = isCoins
                   ? controller.coinTransactions
                   : controller.diamondTransactions;
 
               return RefreshIndicator(
                 color: AppLightUi.pink,
-                onRefresh: controller.fetchTransactionHistory,
+                onRefresh: controller.refreshHistory,
                 child: list.isEmpty
                     ? _emptyState()
                     : _transactionList(list.toList(), isCoins),
@@ -186,6 +188,8 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
   // —— Summary ——
 
   Widget _summaryCard(List<Map<String, dynamic>> list, bool isCoins) {
+    final isWithdraw = controller.scope.value == WalletHistoryScope.withdraw;
+    final isTopUp = controller.scope.value == WalletHistoryScope.topUp;
     num received = 0;
     num spent = 0;
     for (final tx in list) {
@@ -223,7 +227,13 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
               Spacing.h6,
               Expanded(
                 child: AppText(
-                  text: isCoins ? 'Coins activity' : 'Diamonds activity',
+                  text: isWithdraw
+                      ? 'Withdrawal requests'
+                      : isTopUp
+                      ? 'Top ups'
+                      : isCoins
+                      ? 'Coins activity'
+                      : 'Diamonds activity',
                   fontSize: TextStyles.k12FontSize,
                   color: kColorWhite.withValues(alpha: 0.9),
                   maxLines: 1,
@@ -249,24 +259,30 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
             children: [
               Expanded(
                 child: _summaryStat(
-                  label: 'Received',
-                  value: '+${formatLedgerAmount(received)}',
-                  icon: Icons.south_west_rounded,
+                  label: isWithdraw ? 'Requested' : 'Received',
+                  value: isWithdraw
+                      ? '\$${formatLedgerAmount(spent)}'
+                      : '+${formatLedgerAmount(received)}',
+                  icon: isWithdraw
+                      ? Icons.payments_rounded
+                      : Icons.south_west_rounded,
                 ),
               ),
-              Container(
-                width: 1,
-                height: 34,
-                color: kColorWhite.withValues(alpha: 0.3),
-              ),
-              Spacing.h12,
-              Expanded(
-                child: _summaryStat(
-                  label: 'Spent',
-                  value: '−${formatLedgerAmount(spent)}',
-                  icon: Icons.north_east_rounded,
+              if (!isWithdraw) ...[
+                Container(
+                  width: 1,
+                  height: 34,
+                  color: kColorWhite.withValues(alpha: 0.3),
                 ),
-              ),
+                Spacing.h12,
+                Expanded(
+                  child: _summaryStat(
+                    label: 'Spent',
+                    value: '−${formatLedgerAmount(spent)}',
+                    icon: Icons.north_east_rounded,
+                  ),
+                ),
+              ],
             ],
           ),
         ],
@@ -341,8 +357,10 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
       children: [
         _summaryCard(list, isCoins),
-        Spacing.v16,
-        _filterChips(),
+        if (controller.showsFullLedger) ...[
+          Spacing.v16,
+          _filterChips(),
+        ],
         Spacing.v16,
         if (visible.isEmpty)
           Padding(
@@ -480,7 +498,9 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: BoldText(
-                    text: '${isCredit ? '+' : '−'}${tx['amount']}',
+                    text: tx['isMoney'] == true
+                        ? '\$${tx['amount']}'
+                        : '${isCredit ? '+' : '−'}${tx['amount']}',
                     fontSize: TextStyles.k16FontSize,
                     color: amountColor,
                   ),
@@ -553,7 +573,13 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
         ),
         Spacing.v20,
         SemiBoldText(
-          text: hasError ? 'Unable to load' : 'No transactions yet',
+          text: hasError
+              ? 'Unable to load'
+              : controller.scope.value == WalletHistoryScope.topUp
+              ? 'No top ups yet'
+              : controller.scope.value == WalletHistoryScope.withdraw
+              ? 'No withdrawals yet'
+              : 'No transactions yet',
           fontSize: TextStyles.k18FontSize,
           color: AppLightUi.title,
           align: TextAlign.center,
@@ -562,7 +588,7 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
         AppText(
           text: hasError
               ? controller.loadError.value
-              : 'Your coin and diamond activity will appear here.',
+              : controller.emptyMessage,
           fontSize: TextStyles.k14FontSize,
           color: AppLightUi.subtitle,
           align: TextAlign.center,
@@ -571,7 +597,7 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
           Spacing.v16,
           Center(
             child: GestureDetector(
-              onTap: controller.fetchTransactionHistory,
+              onTap: controller.refreshHistory,
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 22,

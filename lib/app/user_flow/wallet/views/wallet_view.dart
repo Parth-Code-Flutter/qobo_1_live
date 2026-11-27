@@ -13,6 +13,7 @@ import 'package:qobo_one_live/utils/app_widgets/glossy_dating_card.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
+import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
 import '../bindings/wallet_binding.dart';
 import '../controllers/wallet_controller.dart';
@@ -87,7 +88,12 @@ class _WalletViewState extends State<WalletView> {
             : 'Buy coins for gifts, calls & perks',
         actions: [
           GestureDetector(
-            onTap: () => Get.toNamed(Routes.TRANSACTION_HISTORY),
+            onTap: () => Get.toNamed(
+              Routes.TRANSACTION_HISTORY,
+              arguments: <String, String>{
+                'scope': widget.openWithdrawOnLoad ? 'withdraw' : 'topup',
+              },
+            ),
             child: Container(
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1658,6 +1664,8 @@ class _WalletViewState extends State<WalletView> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
+          Spacing.v10,
+          _coinUsdRateNote(onDark: true),
           Spacing.v12,
           Row(
             children: [
@@ -1709,6 +1717,46 @@ class _WalletViewState extends State<WalletView> {
                 : 'You have already requested a weekly withdrawal.',
             fontSize: TextStyles.k10FontSize,
             color: kColorWhite.withValues(alpha: 0.9),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Recruitment rate: 10,000 coins = $1. Shown so cash-out is not a surprise.
+  Widget _coinUsdRateNote({required bool onDark}) {
+    final coins = kCoinUsdConversionRate.round();
+    final coinsText = coins.toString().replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+      (match) => '${match[1]},',
+    );
+    final fg = onDark ? kColorWhite : AppLightUi.title;
+    final bg = onDark
+        ? kColorWhite.withValues(alpha: 0.16)
+        : const Color(0xFFFFF6E4);
+    final border = onDark
+        ? kColorWhite.withValues(alpha: 0.28)
+        : const Color(0xFFFFC857).withValues(alpha: 0.55);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        children: [
+          AppCoinIcon(size: 16, color: const Color(0xFFFFC857)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SemiBoldText(
+              text: '$coinsText coins = \$1',
+              fontSize: TextStyles.k12FontSize,
+              color: fg,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),
@@ -1774,6 +1822,8 @@ class _WalletViewState extends State<WalletView> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             _withdrawSummaryRow(),
+                            Spacing.v12,
+                            _coinUsdRateNote(onDark: false),
                             if (!controller
                                 .isEligibleForWithdrawThisWeek
                                 .value) ...[

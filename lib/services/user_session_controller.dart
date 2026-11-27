@@ -241,6 +241,46 @@ class UserSessionController extends GetxController {
     return 'LV.$level';
   }
 
+  /// Profile country name. Accepts a string, a `{name}` object, or the
+  /// country saved at the start of `currentLocation`.
+  String get country {
+    final direct = _countryLabelFrom(_profileData);
+    if (direct.isNotEmpty) return direct;
+    final nested = _profileData?['user'];
+    if (nested is Map) {
+      final fromUser = _countryLabelFrom(Map<String, dynamic>.from(nested));
+      if (fromUser.isNotEmpty) return fromUser;
+    }
+    final location = _stringValueFromProfile(const [
+      'currentLocation',
+      'current_location',
+    ]);
+    if (location.isEmpty || location.toLowerCase() == 'null') return '';
+    final first = location.split(',').first.trim();
+    return first.toLowerCase() == 'null' ? '' : first;
+  }
+
+  String _countryLabelFrom(Map<dynamic, dynamic>? source) {
+    if (source == null) return '';
+    for (final key in const ['country', 'countryName', 'country_name']) {
+      final value = source[key];
+      if (value is Map) {
+        for (final nameKey in const ['name', 'countryName', 'label']) {
+          final text = value[nameKey]?.toString().trim() ?? '';
+          if (text.isNotEmpty && text.toLowerCase() != 'null') return text;
+        }
+        continue;
+      }
+      final text = value?.toString().trim() ?? '';
+      if (text.isNotEmpty &&
+          text.toLowerCase() != 'null' &&
+          !text.startsWith('{')) {
+        return text;
+      }
+    }
+    return '';
+  }
+
   String get displayName {
     if (userName.isNotEmpty) return userName;
     if (email.isNotEmpty) return email;

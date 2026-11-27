@@ -22,6 +22,7 @@ import 'package:qobo_one_live/utils/app_widgets/glossy_dating_card.dart';
 import 'package:qobo_one_live/utils/app_widgets/profile_background_media.dart';
 import 'package:qobo_one_live/utils/app_widgets/svip_badge_chip.dart';
 import 'package:qobo_one_live/app/user_flow/host_dashboard/host_dashboard_view.dart';
+import 'package:qobo_one_live/utils/geo/country_flag_utils.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
@@ -241,6 +242,8 @@ class _ProfileTabViewState extends State<ProfileTabView> {
                           spacing: 8,
                           runSpacing: 8,
                           children: [
+                            if (session.country.isNotEmpty)
+                              _countryChip(session.country),
                             _smallChip(
                               text: _pattiChipLabel(session.pattiStyle),
                               start: kColorProfileChipOrangeStart,
@@ -391,6 +394,40 @@ class _ProfileTabViewState extends State<ProfileTabView> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _countryChip(String country) {
+    final flag = CountryFlagUtils.emojiFor(country);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 4, 11, 4),
+      decoration: BoxDecoration(
+        color: kColorWhite.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: kColorWhite.withValues(alpha: 0.62)),
+        boxShadow: [
+          BoxShadow(
+            color: kColorBlack.withValues(alpha: 0.16),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (flag != null)
+            Text(flag, style: const TextStyle(fontSize: 13, height: 1))
+          else
+            const Icon(Icons.public_rounded, size: 13, color: kColorWhite),
+          const SizedBox(width: 4),
+          SemiBoldText(
+            text: country,
+            fontSize: TextStyles.k10FontSize,
+            color: kColorWhite,
+          ),
+        ],
       ),
     );
   }

@@ -3,6 +3,9 @@ import 'package:intl/intl.dart';
 import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 
+/// Which wallet screen opened history. Full ledger stays available with no scope.
+enum WalletHistoryScope { all, topUp, withdraw }
+
 class TransactionHistoryController extends GetxController {
   TransactionHistoryController({EconomyRepo? economyRepo})
     : _economyRepo = economyRepo ?? EconomyRepo();
@@ -11,6 +14,7 @@ class TransactionHistoryController extends GetxController {
 
   final isLoading = false.obs;
   final loadError = ''.obs;
+  final scope = WalletHistoryScope.all.obs;
 
   // Selected tab index: 0 = Coins, 1 = Diamonds
   final selectedTab = 0.obs;
@@ -21,10 +25,75 @@ class TransactionHistoryController extends GetxController {
   final coinTransactions = <Map<String, dynamic>>[].obs;
   final diamondTransactions = <Map<String, dynamic>>[].obs;
 
+  bool get showsFullLedger => scope.value == WalletHistoryScope.all;
+
+  String get screenTitle {
+    switch (scope.value) {
+      case WalletHistoryScope.topUp:
+        return 'Top Up History';
+      case WalletHistoryScope.withdraw:
+        return 'Withdraw History';
+      case WalletHistoryScope.all:
+        return 'Transaction History';
+    }
+  }
+
+  String get emptyMessage {
+    switch (scope.value) {
+      case WalletHistoryScope.topUp:
+        return 'Your top ups will appear here.';
+      case WalletHistoryScope.withdraw:
+        return 'Your withdrawal requests will appear here.';
+      case WalletHistoryScope.all:
+        return 'Your coin and diamond activity will appear here.';
+    }
+  }
+
   @override
   void onInit() {
     super.onInit();
-    fetchTransactionHistory();
+    scope.value = _scopeFromArguments(Get.arguments);
+    refreshHistory();
+  }
+
+  Future<void> refreshHistory() {
+    if (scope.value == WalletHistoryScope.withdraw) {
+      return fetchWithdrawHistory();
+    }
+    return fetchTransactionHistory();
+  }
+
+  Future<void> fetchWithdrawHistory() async {
+    isLoading.value = true;
+    loadError.value = '';
+    try {
+      final response = await _economyRepo.getWithdrawHistory(
+        isShowLoader: false,
+      );
+      final data = response?['data'];
+      if (!isEconomyApiSuccess(response) || data is! List) {
+        coinTransactions.clear();
+        diamondTransactions.clear();
+        loadError.value = isEconomyApiSuccess(response)
+            ? ''
+            : response?['message']?.toString() ??
+                  'Unable to load withdrawal history.';
+        return;
+      }
+      final rows = data
+          .whereType<Map>()
+          .map((raw) => _mapWithdrawRequest(Map<String, dynamic>.from(raw)))
+          .where((row) => (row['id']?.toString() ?? '').isNotEmpty)
+          .toList();
+      coinTransactions.assignAll(rows);
+      diamondTransactions.clear();
+    } catch (_) {
+      coinTransactions.clear();
+      diamondTransactions.clear();
+      loadError.value = 'Network error. Please try again.';
+    } finally {
+      isLoading.value = false;
+    }
   }
 
   Future<void> fetchTransactionHistory() async {
@@ -43,8 +112,16 @@ class TransactionHistoryController extends GetxController {
       }
 
       final parsed = _parseHistoryResponse(response?['data']);
-      coinTransactions.assignAll(parsed.coins);
-      diamondTransactions.assignAll(parsed.diamonds);
+      if (scope.value == WalletHistoryScope.topUp) {
+        coinTransactions.assignAll(
+          parsed.coins.where((tx) => _isTopUp(tx['type']?.toString() ?? '')),
+        );
+        diamondTransactions.clear();
+        selectedTab.value = 0;
+      } else {
+        coinTransactions.assignAll(parsed.coins);
+        diamondTransactions.assignAll(parsed.diamonds);
+      }
     } catch (_) {
       coinTransactions.clear();
       diamondTransactions.clear();
@@ -88,6 +165,73 @@ class TransactionHistoryController extends GetxController {
     if (raw is! List) return;
     for (final item in raw.whereType<Map>()) {
       target.add(_mapTransaction(Map<String, dynamic>.from(item)));
+    }
+  }
+
+  WalletHistoryScope _scopeFromArguments(dynamic arguments) {
+    final raw = arguments is Map ? arguments['scope']?.toString() : arguments;
+    switch (raw?.toString()) {
+      case 'topup':
+        return WalletHistoryScope.topUp;
+      case 'withdraw':
+        return WalletHistoryScope.withdraw;
+      default:
+        return WalletHistoryScope.all;
+    }
+  }
+
+  bool _isTopUp(String type) {
+    final normalized = type.toUpperCase();
+    return normalized.contains('RECHARGE') ||
+        normalized.contains('TOP_UP') ||
+        normalized.contains('TOPUP') ||
+        normalized.contains('COIN_PURCHASE') ||
+        normalized.contains('IN_APP');
+  }
+
+  Map<String, dynamic> _mapWithdrawRequest(Map<String, dynamic> raw) {
+    final amountRaw = raw['amount'];
+    final amount = amountRaw is num
+        ? amountRaw
+        : num.tryParse(amountRaw?.toString() ?? '') ?? 0;
+    final status = (raw['status']?.toString() ?? 'PENDING').toUpperCase();
+    final atRaw = raw['requestedAt'] ?? raw['requested_at'];
+    final when = DateTime.tryParse('${atRaw ?? ''}')?.toLocal();
+    final id =
+        raw['transactionId']?.toString() ??
+        raw['transaction_id']?.toString() ??
+        '';
+    return {
+      'id': id,
+      'title': 'Withdrawal',
+      'subtitle': _withdrawStatusLabel(status),
+      'amount': formatLedgerAmount(amount),
+      'amountValue': amount.abs(),
+      'amountUsd': '',
+      'isAddition': false,
+      'isMoney': true,
+      'date': when == null ? '' : DateFormat('MMM d, yyyy • h:mm a').format(when),
+      'dateTime': when,
+      'type': 'WITHDRAW',
+    };
+  }
+
+  String _withdrawStatusLabel(String status) {
+    switch (status) {
+      case 'PENDING':
+        return 'Pending';
+      case 'APPROVED':
+      case 'SUCCESS':
+      case 'COMPLETED':
+      case 'PAID':
+        return 'Paid';
+      case 'REJECTED':
+      case 'FAILED':
+      case 'CANCELLED':
+        return 'Rejected';
+      default:
+        if (status.isEmpty) return 'Pending';
+        return status[0] + status.substring(1).toLowerCase();
     }
   }
 

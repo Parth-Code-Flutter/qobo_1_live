@@ -7,6 +7,7 @@ import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
 import 'package:qobo_one_live/utils/app_widgets/live_session_badge.dart';
 import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
+import 'package:qobo_one_live/utils/geo/country_flag_utils.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
@@ -299,12 +300,21 @@ class DiscoverUserPreviewSheet extends StatelessWidget {
         else if (user.isFollower)
           _chip('Follows you', Icons.arrow_downward_rounded),
         if (user.country.isNotEmpty)
-          _chip(user.country, Icons.public_rounded),
+          _chip(
+            user.country,
+            Icons.public_rounded,
+            flag: CountryFlagUtils.emojiFor(user.country),
+          ),
       ],
     );
   }
 
-  Widget _chip(String label, IconData icon, {bool accent = false}) {
+  Widget _chip(
+    String label,
+    IconData icon, {
+    bool accent = false,
+    String? flag,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
@@ -319,7 +329,10 @@ class DiscoverUserPreviewSheet extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: kColorWhite),
+          if (flag != null && flag.isNotEmpty)
+            Text(flag, style: const TextStyle(fontSize: 13, height: 1))
+          else
+            Icon(icon, size: 12, color: kColorWhite),
           Spacing.h4,
           SemiBoldText(
             text: label,

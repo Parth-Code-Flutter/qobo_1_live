@@ -135,7 +135,7 @@ class SocialUserCard {
         _readProfileBackgroundUrl(json),
       ),
       gender: json['gender']?.toString() ?? '',
-      country: json['country']?.toString() ?? '',
+      country: _readCountry(json),
       level: _toInt(json['level']),
       bio: json['bio']?.toString() ?? '',
       isFollowing: isFollowing || isMutual,
@@ -152,6 +152,43 @@ class SocialUserCard {
       followingCount: _toInt(json['followingCount']),
       activeSession: UserActiveSession.tryParse(json),
     );
+  }
+
+  /// Discover may send a string, a `{name}` object, or `countryName`.
+  /// Profile save stores `currentLocation` as "Country, State, City".
+  static String _readCountry(Map<String, dynamic> json) {
+    final direct = _countryText(json['country']) ??
+        _countryText(json['countryName']) ??
+        _countryText(json['country_name']);
+    if (direct != null) return direct;
+
+    for (final key in ['user', 'profile']) {
+      final nested = json[key];
+      if (nested is! Map) continue;
+      final map = Map<String, dynamic>.from(nested);
+      final nestedCountry = _countryText(map['country']) ??
+          _countryText(map['countryName']) ??
+          _countryText(map['country_name']);
+      if (nestedCountry != null) return nestedCountry;
+    }
+
+    final current = json['currentLocation']?.toString().trim() ?? '';
+    if (current.isEmpty || current == 'null') return '';
+    final first = current.split(',').first.trim();
+    return first == 'null' ? '' : first;
+  }
+
+  static String? _countryText(Object? raw) {
+    if (raw is Map) {
+      for (final key in ['name', 'countryName', 'country_name', 'label']) {
+        final text = raw[key]?.toString().trim() ?? '';
+        if (text.isNotEmpty && text != 'null') return text;
+      }
+      return null;
+    }
+    final text = raw?.toString().trim() ?? '';
+    if (text.isEmpty || text == 'null' || text.startsWith('{')) return null;
+    return text;
   }
 
   static String _readPattiStyle(Map<String, dynamic> json) {
