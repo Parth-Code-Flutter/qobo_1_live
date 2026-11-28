@@ -213,6 +213,18 @@ class TransactionHistoryController extends GetxController {
       'date': when == null ? '' : DateFormat('MMM d, yyyy • h:mm a').format(when),
       'dateTime': when,
       'type': 'WITHDRAW',
+      'status': _withdrawStatusLabel(status),
+      'unit': 'USD',
+      'method': _firstText(raw, const [
+        'method',
+        'paymentMethod',
+        'payment_method',
+        'payoutMethod',
+      ]),
+      'party': '',
+      'note': '',
+      'balance': '',
+      'coinsLabel': '',
     };
   }
 
@@ -265,16 +277,38 @@ class TransactionHistoryController extends GetxController {
     final usdLabel = isRecruitmentBonus
         ? formatUsd(coinsToUsd(amountValue.abs()))
         : '';
-
-    return {
-      'title':
-          (isTaskBonus ? _metadataText(metadataMap, 'taskTitle') : null) ??
+    final title = _displayTitle(
+      (isTaskBonus ? _metadataText(metadataMap, 'taskTitle') : null) ??
           raw['title']?.toString() ??
           _taskBonusTitle(type) ??
           _recruitmentBonusTitle(type) ??
           raw['description']?.toString() ??
           raw['message']?.toString() ??
           _readableType(type),
+    );
+    final note = _firstText(raw, const ['note', 'message', 'description']);
+    final unit = _unitFor(raw, type);
+    final extraCoins = _readOptionalAmount(raw, const [
+      'coins',
+      'coinsAdded',
+      'coinAmount',
+      'totalCoins',
+    ]);
+    final balance = _readOptionalAmount(raw, const [
+      'newBalance',
+      'balanceAfter',
+      'balance_after',
+      'balance',
+      'coinsAfter',
+    ]);
+
+    return {
+      'id':
+          raw['id']?.toString() ??
+          raw['transactionId']?.toString() ??
+          raw['transaction_id']?.toString() ??
+          '',
+      'title': title,
       'subtitle':
           raw['subtitle']?.toString() ??
           raw['note']?.toString() ??
@@ -297,7 +331,94 @@ class TransactionHistoryController extends GetxController {
         '${raw['createdAt'] ?? raw['created_at'] ?? raw['date'] ?? raw['timestamp'] ?? ''}',
       )?.toLocal(),
       'type': type,
+      'status': _optionalStatus(raw['status']?.toString()),
+      'unit': unit,
+      'method': _optionalTitle(
+        _firstText(raw, const [
+          'method',
+          'paymentMethod',
+          'payment_method',
+          'payoutMethod',
+        ]),
+      ),
+      'party': _firstText(raw, const [
+        'receiverName',
+        'senderName',
+        'hostName',
+        'counterpartyName',
+        'userName',
+        'fromName',
+        'toName',
+      ]),
+      'note': note.toLowerCase() == title.toLowerCase() ? '' : note,
+      'balance': balance == null ? '' : formatLedgerAmount(balance),
+      'coinsLabel': extraCoins == null || unit == 'Coins'
+          ? ''
+          : formatLedgerAmount(extraCoins.abs()),
     };
+  }
+
+  String _firstText(Map<String, dynamic> raw, List<String> keys) {
+    for (final key in keys) {
+      final value = raw[key]?.toString().trim() ?? '';
+      if (value.isEmpty || value.toLowerCase() == 'null') continue;
+      return value;
+    }
+    return '';
+  }
+
+  String _unitFor(Map<String, dynamic> raw, String type) {
+    final currency =
+        '${raw['currency'] ?? raw['walletType'] ?? raw['asset'] ?? ''}'
+            .toLowerCase();
+    if (currency.contains('diamond') || type.toLowerCase().contains('diamond')) {
+      return 'Diamonds';
+    }
+    if (currency.contains('inr') || currency == 'rs') return 'INR';
+    if (currency.contains('usd')) return 'USD';
+    return 'Coins';
+  }
+
+  String _optionalStatus(String? raw) {
+    final status = raw?.trim() ?? '';
+    if (status.isEmpty || status.toLowerCase() == 'null') return '';
+    final upper = status.toUpperCase();
+    if (upper == 'SUCCESS' || upper == 'COMPLETED') return 'Success';
+    return _withdrawStatusLabel(upper);
+  }
+
+  String _optionalTitle(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final shown = _displayTitle(trimmed);
+    if (shown == shown.toLowerCase()) return _displayTitle(trimmed.toUpperCase());
+    return shown;
+  }
+
+  /// Turns `USER P2P COIN PURCHASE` into a readable title.
+  String _displayTitle(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'Transaction';
+    final letters = trimmed.replaceAll(RegExp(r'[^A-Za-z]'), '');
+    final isShouty = letters.isNotEmpty && letters == letters.toUpperCase();
+    if (!isShouty && !trimmed.contains('_')) return trimmed;
+    return _ledgerLabel(trimmed.replaceAll(' ', '_'))
+        .replaceAll('P2p', 'P2P')
+        .replaceAll('Upi', 'UPI')
+        .replaceAll('Id', 'ID')
+        .replaceAll('Vip', 'VIP')
+        .replaceAll('Svip', 'SVIP');
+  }
+
+  num? _readOptionalAmount(Map<String, dynamic> raw, List<String> keys) {
+    for (final key in keys) {
+      final value = raw[key];
+      if (value == null) continue;
+      if (value is num) return value;
+      final parsed = num.tryParse(value.toString().replaceAll(',', ''));
+      if (parsed != null) return parsed;
+    }
+    return null;
   }
 
   /// The ledger API sends positive amounts for spends too, so the type decides

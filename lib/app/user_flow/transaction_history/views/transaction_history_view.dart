@@ -254,36 +254,40 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
               ),
             ],
           ),
-          Spacing.v12,
-          Row(
-            children: [
-              Expanded(
-                child: _summaryStat(
-                  label: isWithdraw ? 'Requested' : 'Received',
-                  value: isWithdraw
-                      ? '\$${formatLedgerAmount(spent)}'
-                      : '+${formatLedgerAmount(received)}',
-                  icon: isWithdraw
-                      ? Icons.payments_rounded
-                      : Icons.south_west_rounded,
-                ),
-              ),
-              if (!isWithdraw) ...[
-                Container(
-                  width: 1,
-                  height: 34,
-                  color: kColorWhite.withValues(alpha: 0.3),
-                ),
-                Spacing.h12,
+          Spacing.v16,
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Expanded(
                   child: _summaryStat(
-                    label: 'Spent',
-                    value: '−${formatLedgerAmount(spent)}',
-                    icon: Icons.north_east_rounded,
+                    label: isWithdraw ? 'Requested' : 'Received',
+                    value: isWithdraw
+                        ? '\$${formatLedgerAmount(spent)}'
+                        : '+${formatLedgerAmount(received)}',
+                    unit: isTopUp ? 'coins' : null,
+                    icon: isWithdraw
+                        ? Icons.payments_rounded
+                        : Icons.south_west_rounded,
                   ),
                 ),
+                if (!isWithdraw) ...[
+                  Container(
+                    width: 1,
+                    margin: const EdgeInsets.symmetric(horizontal: 12),
+                    color: kColorWhite.withValues(alpha: 0.3),
+                  ),
+                  Expanded(
+                    child: _summaryStat(
+                      label: 'Spent',
+                      value: '−${formatLedgerAmount(spent)}',
+                      unit: isTopUp ? 'coins' : null,
+                      icon: Icons.north_east_rounded,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ],
       ),
@@ -294,39 +298,53 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
     required String label,
     required String value,
     required IconData icon,
+    String? unit,
   }) {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: kColorWhite.withValues(alpha: 0.22),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(icon, size: 14, color: kColorWhite),
-        ),
-        Spacing.h8,
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AppText(
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: kColorWhite.withValues(alpha: 0.22),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 14, color: kColorWhite),
+            ),
+            Spacing.h6,
+            Flexible(
+              child: AppText(
                 text: label,
                 fontSize: TextStyles.k10FontSize,
                 color: kColorWhite.withValues(alpha: 0.85),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: BoldText(
-                  text: value,
-                  fontSize: TextStyles.k16FontSize,
-                  color: kColorWhite,
-                ),
-              ),
-            ],
+            ),
+          ],
+        ),
+        Spacing.v8,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: BoldText(
+            text: value,
+            fontSize: TextStyles.k18FontSize,
+            color: kColorWhite,
+            maxLines: 1,
           ),
         ),
+        if (unit != null && unit.isNotEmpty) ...[
+          Spacing.v2,
+          AppText(
+            text: unit,
+            fontSize: TextStyles.k10FontSize,
+            color: kColorWhite.withValues(alpha: 0.85),
+            maxLines: 1,
+          ),
+        ],
       ],
     );
   }
@@ -389,9 +407,12 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
       final value = tx['amountValue'] as num? ?? 0;
       net += tx['isAddition'] == true ? value : -value;
     }
+    final coinUnit = controller.scope.value == WalletHistoryScope.topUp
+        ? ' coins'
+        : '';
     final netText = net == 0
-        ? '0'
-        : '${net > 0 ? '+' : '−'}${formatLedgerAmount(net.abs())}';
+        ? '0$coinUnit'
+        : '${net > 0 ? '+' : '−'}${formatLedgerAmount(net.abs())}$coinUnit';
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       child: Row(
@@ -450,8 +471,22 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
         ? apiSubtitle
         : _describe(type, isCredit);
     final usd = tx['amountUsd']?.toString() ?? '';
+    final isTopUp = controller.scope.value == WalletHistoryScope.topUp;
+    final unit = (tx['unit']?.toString().trim().isNotEmpty ?? false)
+        ? tx['unit'].toString()
+        : 'Coins';
+    final detailLine = isTopUp
+        ? (dateTime == null
+              ? (tx['date']?.toString().trim().isNotEmpty == true
+                    ? tx['date'].toString()
+                    : description)
+              : DateFormat('d MMM yyyy · h:mm a').format(dateTime))
+        : (timeLabel.isEmpty ? description : '$description · $timeLabel');
 
-    return Padding(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openTransactionDetails(tx, isCoins),
+      child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Row(
         children: [
@@ -473,14 +508,12 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
                   text: tx['title']?.toString() ?? 'Transaction',
                   fontSize: TextStyles.k14FontSize,
                   color: AppLightUi.title,
-                  maxLines: 1,
+                  maxLines: isTopUp ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 Spacing.v2,
                 AppText(
-                  text: timeLabel.isEmpty
-                      ? description
-                      : '$description · $timeLabel',
+                  text: detailLine,
                   fontSize: TextStyles.k12FontSize,
                   color: AppLightUi.subtitle,
                   maxLines: 1,
@@ -505,6 +538,12 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
                     color: amountColor,
                   ),
                 ),
+                if (isTopUp && tx['isMoney'] != true)
+                  AppText(
+                    text: unit,
+                    fontSize: TextStyles.k10FontSize,
+                    color: amountColor,
+                  ),
                 if (isCoins && usd.isNotEmpty)
                   AppText(
                     text: '${isCredit ? '+' : '−'}$usd',
@@ -516,6 +555,14 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
           ),
         ],
       ),
+      ),
+    );
+  }
+
+  void _openTransactionDetails(Map<String, dynamic> tx, bool isCoins) {
+    Get.dialog<void>(
+      _TransactionDetailDialog(tx: tx, isCoins: isCoins),
+      barrierColor: Colors.black.withValues(alpha: 0.45),
     );
   }
 
@@ -679,5 +726,212 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
     final icon = _iconFor(type);
     if (icon == null) return AppCoinIcon(size: 20, color: color);
     return Icon(icon, color: color, size: 20);
+  }
+}
+
+class _TransactionDetailDialog extends StatelessWidget {
+  const _TransactionDetailDialog({required this.tx, required this.isCoins});
+
+  final Map<String, dynamic> tx;
+  final bool isCoins;
+
+  @override
+  Widget build(BuildContext context) {
+    final isCredit = tx['isAddition'] == true;
+    final isMoney = tx['isMoney'] == true;
+    final amount = tx['amount']?.toString() ?? '0';
+    final unit = _text(tx['unit']).isNotEmpty
+        ? _text(tx['unit'])
+        : (isMoney ? 'USD' : (isCoins ? 'Coins' : 'Diamonds'));
+    final signed = isMoney
+        ? '\$$amount'
+        : '${isCredit ? '+' : '−'}$amount';
+    final amountColor = isCredit
+        ? const Color(0xFF1FA971)
+        : const Color(0xFFFF4F6D);
+    final when = tx['dateTime'] as DateTime?;
+    final dateText = when == null
+        ? _text(tx['date'])
+        : DateFormat('EEE, d MMM yyyy · h:mm a').format(when);
+    final title = _text(tx['title']).isEmpty ? 'Transaction' : _text(tx['title']);
+    final typeLabel = _prettyType(_text(tx['type']));
+    final rows = <(String, String)>[
+      if (dateText.isNotEmpty) ('Date', dateText),
+      (unit == 'USD' ? 'Amount' : unit, isMoney ? signed : '$signed $unit'),
+      if (_text(tx['coinsLabel']).isNotEmpty)
+        ('Coins', '${isCredit ? '+' : '−'}${_text(tx['coinsLabel'])}'),
+      if (_text(tx['amountUsd']).isNotEmpty)
+        ('Value', '${isCredit ? '+' : '−'}${_text(tx['amountUsd'])}'),
+      (
+        'Activity',
+        isMoney
+            ? 'Withdrawal'
+            : (isCredit ? 'Received' : 'Spent'),
+      ),
+      if (_text(tx['status']).isNotEmpty) ('Status', _text(tx['status'])),
+      if (typeLabel.isNotEmpty && typeLabel.toLowerCase() != title.toLowerCase())
+        ('Type', typeLabel),
+      if (_text(tx['party']).isNotEmpty)
+        (isCredit ? 'From' : 'To', _text(tx['party'])),
+      if (_text(tx['method']).isNotEmpty) ('Method', _text(tx['method'])),
+      if (_text(tx['note']).isNotEmpty) ('Details', _text(tx['note'])),
+      if (_text(tx['balance']).isNotEmpty)
+        ('Balance after', _text(tx['balance'])),
+      if (_text(tx['id']).isNotEmpty) ('Reference', _text(tx['id'])),
+    ];
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+      child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+        ),
+        decoration: AppLightUi.cardDecoration(radius: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+              decoration: const BoxDecoration(
+                gradient: AppLightUi.familyCtaGradient,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: kColorWhite.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: kColorWhite.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Icon(
+                      isMoney
+                          ? Icons.account_balance_rounded
+                          : (isCredit
+                                ? Icons.south_west_rounded
+                                : Icons.north_east_rounded),
+                      color: kColorWhite,
+                      size: 24,
+                    ),
+                  ),
+                  Spacing.v12,
+                  SemiBoldText(
+                    text: title,
+                    fontSize: TextStyles.k16FontSize,
+                    color: kColorWhite,
+                    align: TextAlign.center,
+                  ),
+                  Spacing.v8,
+                  BoldText(
+                    text: signed,
+                    fontSize: TextStyles.k28FontSize,
+                    color: kColorWhite,
+                    align: TextAlign.center,
+                  ),
+                  AppText(
+                    text: unit == 'USD' ? 'US dollars' : unit,
+                    fontSize: TextStyles.k12FontSize,
+                    color: kColorWhite.withValues(alpha: 0.86),
+                    align: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                itemCount: rows.length,
+                separatorBuilder: (_, _) => const Divider(
+                  height: 18,
+                  color: AppLightUi.border,
+                ),
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  final emphasize =
+                      row.$1 == 'Coins' ||
+                      row.$1 == 'Diamonds' ||
+                      row.$1 == 'Amount';
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 108,
+                        child: AppText(
+                          text: row.$1,
+                          fontSize: TextStyles.k12FontSize,
+                          color: AppLightUi.subtitle,
+                        ),
+                      ),
+                      Expanded(
+                        child: emphasize
+                            ? SemiBoldText(
+                                text: row.$2,
+                                fontSize: TextStyles.k14FontSize,
+                                color: amountColor,
+                                align: TextAlign.right,
+                              )
+                            : SemiBoldText(
+                                text: row.$2,
+                                fontSize: TextStyles.k14FontSize,
+                                color: AppLightUi.title,
+                                align: TextAlign.right,
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+              child: GestureDetector(
+                onTap: Get.back,
+                child: Container(
+                  height: 46,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    gradient: AppLightUi.familyCtaGradient,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const SemiBoldText(
+                    text: 'Close',
+                    fontSize: TextStyles.k14FontSize,
+                    color: kColorWhite,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _text(dynamic value) => value?.toString().trim() ?? '';
+
+  String _prettyType(String type) {
+    final trimmed = type.trim();
+    if (trimmed.isEmpty) return '';
+    final letters = trimmed.replaceAll(RegExp(r'[^A-Za-z]'), '');
+    final shouty = letters.isNotEmpty && letters == letters.toUpperCase();
+    if (!shouty && !trimmed.contains('_')) return trimmed;
+    return trimmed
+        .replaceAll('_', ' ')
+        .toLowerCase()
+        .split(' ')
+        .where((part) => part.isNotEmpty)
+        .map((part) => '${part[0].toUpperCase()}${part.substring(1)}')
+        .join(' ')
+        .replaceAll('P2p', 'P2P')
+        .replaceAll('Upi', 'UPI')
+        .replaceAll('Vip', 'VIP')
+        .replaceAll('Svip', 'SVIP');
   }
 }

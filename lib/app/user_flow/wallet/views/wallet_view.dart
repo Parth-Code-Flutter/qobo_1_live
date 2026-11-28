@@ -13,7 +13,7 @@ import 'package:qobo_one_live/utils/app_widgets/glossy_dating_card.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
-import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
+// import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
 import '../bindings/wallet_binding.dart';
 import '../controllers/wallet_controller.dart';
@@ -84,7 +84,7 @@ class _WalletViewState extends State<WalletView> {
       appBar: CommonAppBarWidget(
         title: widget.openWithdrawOnLoad ? 'Withdraw' : 'Wallet',
         subtitle: widget.openWithdrawOnLoad
-            ? 'Cash out diamonds'
+            ? 'Cash out coins'
             : 'Buy coins for gifts, calls & perks',
         actions: [
           GestureDetector(
@@ -151,8 +151,9 @@ class _WalletViewState extends State<WalletView> {
       ),
       Spacing.v10,
       _paymentMethodsStrip(),
-      const SizedBox(height: 14),
-      Obx(() => _earnedDollarsCard()),
+      // Coin value card hidden on Top Up for now.
+      // const SizedBox(height: 14),
+      // Obx(() => _earnedDollarsCard()),
       const SizedBox(height: 14),
       _trustFooter(),
     ];
@@ -1558,6 +1559,8 @@ class _WalletViewState extends State<WalletView> {
     );
   }
 
+  // Coin value card (Top Up). Hidden for now.
+  /*
   Widget _earnedDollarsCard() {
     return Container(
       width: double.infinity,
@@ -1615,6 +1618,7 @@ class _WalletViewState extends State<WalletView> {
       ),
     );
   }
+  */
 
   Widget _withdrawHeroCard() {
     final isLoading = controller.isLoadingWithdrawConfig.value;
@@ -1643,51 +1647,10 @@ class _WalletViewState extends State<WalletView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const AppText(
-            text: 'Available to withdraw',
-            fontSize: TextStyles.k12FontSize,
-            color: kColorWhite,
-          ),
-          Spacing.v4,
-          SemiBoldText(
-            text:
-                '${controller.withdrawCurrencySymbol.value}${controller.withdrawableBalance.value}',
-            fontSize: TextStyles.k22FontSize,
-            color: kColorWhite,
-            maxLines: 1,
-          ),
-          Spacing.v4,
-          AppText(
-            text: 'Diamonds in wallet: ${controller.diamondBalance.value}',
-            fontSize: TextStyles.k12FontSize,
-            color: kColorWhite.withValues(alpha: 0.88),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Spacing.v10,
-          _coinUsdRateNote(onDark: true),
-          Spacing.v12,
-          Row(
-            children: [
-              Expanded(
-                child: _withdrawFact(
-                  label: 'Minimum diamonds',
-                  value: controller.withdrawalLimit.value,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _withdrawFact(
-                  label: 'This week',
-                  value: isLoading
-                      ? 'Loading'
-                      : isEligible
-                      ? 'Ready'
-                      : 'Requested',
-                ),
-              ),
-            ],
-          ),
+          // 10,000 coins = $1 hidden for now.
+          // _coinUsdRateNote(onDark: true),
+          // Spacing.v10,
+          _myCoinsEqualsNote(onDark: true),
           Spacing.v12,
           SizedBox(
             width: double.infinity,
@@ -1723,7 +1686,8 @@ class _WalletViewState extends State<WalletView> {
     );
   }
 
-  /// Recruitment rate: 10,000 coins = $1. Shown so cash-out is not a surprise.
+  /// Recruitment rate: 10,000 coins = $1. Hidden for now.
+  /*
   Widget _coinUsdRateNote({required bool onDark}) {
     final coins = kCoinUsdConversionRate.round();
     final coinsText = coins.toString().replaceAllMapped(
@@ -1762,32 +1726,43 @@ class _WalletViewState extends State<WalletView> {
       ),
     );
   }
+  */
 
-  Widget _withdrawFact({required String label, required String value}) {
+  /// My Coins at the same 10,000 = $1 rate. Not the diamond balance.
+  Widget _myCoinsEqualsNote({required bool onDark}) {
+    final fg = onDark ? kColorWhite : AppLightUi.title;
+    final bg = onDark
+        ? kColorWhite.withValues(alpha: 0.16)
+        : const Color(0xFFFFF6E4);
+    final border = onDark
+        ? kColorWhite.withValues(alpha: 0.28)
+        : const Color(0xFFFFC857).withValues(alpha: 0.55);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: kColorWhite.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kColorWhite.withValues(alpha: 0.22)),
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: onDark ? 16 : 14,
+        vertical: onDark ? 18 : 14,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(onDark ? 16 : 14),
+        border: Border.all(color: border),
+      ),
+      child: Row(
         children: [
-          AppText(
-            text: label,
-            fontSize: TextStyles.k10FontSize,
-            color: kColorWhite.withValues(alpha: 0.86),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Spacing.v4,
-          SemiBoldText(
-            text: value,
-            fontSize: TextStyles.k14FontSize,
-            color: kColorWhite,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          AppCoinIcon(size: onDark ? 26 : 22, color: const Color(0xFFFFC857)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SemiBoldText(
+              text:
+                  '${controller.coinBalance.value} coins = ${controller.coinDollarBalance.value}',
+              fontSize: onDark
+                  ? TextStyles.k18FontSize
+                  : TextStyles.k16FontSize,
+              color: fg,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),
@@ -1821,9 +1796,12 @@ class _WalletViewState extends State<WalletView> {
                         () => Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _withdrawSummaryRow(),
+                            // 10,000 coins = $1 hidden for now.
+                            // _coinUsdRateNote(onDark: false),
+                            // Spacing.v12,
+                            _myCoinsEqualsNote(onDark: false),
                             Spacing.v12,
-                            _coinUsdRateNote(onDark: false),
+                            _withdrawSummaryRow(),
                             if (!controller
                                 .isEligibleForWithdrawThisWeek
                                 .value) ...[
@@ -1941,7 +1919,7 @@ class _WalletViewState extends State<WalletView> {
                     ),
                     SizedBox(height: 2),
                     AppText(
-                      text: 'Send diamonds to UPI or your bank',
+                      text: 'Cash out coins to UPI or your bank',
                       fontSize: TextStyles.k12FontSize,
                       color: kColorWhite,
                       maxLines: 1,
@@ -2044,29 +2022,16 @@ class _WalletViewState extends State<WalletView> {
   }
 
   Widget _withdrawSummaryRow() {
-    return Row(
-      children: [
-        Expanded(
-          child: _withdrawMiniStat(
-            label: 'Available',
-            value:
-                '${controller.withdrawCurrencySymbol.value}${controller.withdrawableBalance.value}',
-          ),
-        ),
-        Spacing.h10,
-        Expanded(
-          child: _withdrawMiniStat(
-            label: 'Weekly limit',
-            value:
-                '${controller.withdrawCurrencySymbol.value}${controller.withdrawalLimit.value}',
-          ),
-        ),
-      ],
+    return _withdrawMiniStat(
+      label: 'Weekly limit',
+      value:
+          '${controller.withdrawCurrencySymbol.value}${controller.withdrawalLimit.value}',
     );
   }
 
   Widget _withdrawMiniStat({required String label, required String value}) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
         color: AppLightUi.cardSoft,
