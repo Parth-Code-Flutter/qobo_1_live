@@ -320,6 +320,7 @@ class LiveBroadcastController extends GetxController {
         ensurePkHostVideoReady();
       } else {
         restoreCameraAfterPk();
+        unawaited(leavePkBridgeRoom());
       }
     });
     // Host + audience both read the host session total for the AppBar pill.
@@ -733,13 +734,149 @@ class LiveBroadcastController extends GetxController {
     pk.syncLocalRoomAudience(members);
   }
 
+  /// Main live Express canvas. PK panes borrow preview/play, then hand it back.
+  int? _liveExpressCanvasViewId;
+  Future<void> Function()? _reattachLiveExpressCanvas;
+
+  void attachLiveExpressCanvas(
+    int viewId,
+    Future<void> Function() reattach,
+  ) {
+    _liveExpressCanvasViewId = viewId;
+    _reattachLiveExpressCanvas = reattach;
+  }
+
+  void detachLiveExpressCanvas(int viewId) {
+    if (_liveExpressCanvasViewId != viewId) return;
+    _liveExpressCanvasViewId = null;
+    _reattachLiveExpressCanvas = null;
+  }
+
+  Future<void> restoreLiveExpressCanvas() async {
+    final restore = _reattachLiveExpressCanvas;
+    if (restore == null) return;
+    try {
+      await restore();
+    } catch (_) {}
+  }
+
+  String? _pkBridgeRoomId;
+
+  /// Joins the PK bridge room without leaving the live room, so the opponent
+  /// stream can be played beside the local camera.
+  Future<void> ensurePkBridgeRoomJoined() async {
+    if (!isLiveStreamingSession) return;
+    if (!Get.isRegistered<PkV1Controller>()) return;
+    final bridge = Get.find<PkV1Controller>().rtcBridge.value;
+    if (bridge == null) return;
+    final bridgeRoom = bridge.audienceSubscription.bridgeRoomId.trim();
+    final currentRoom = liveZegoRoomId.trim();
+    if (bridgeRoom.isEmpty || bridgeRoom == currentRoom) return;
+    if (_pkBridgeRoomId == bridgeRoom) return;
+
+    final inRoomA = currentRoom.isNotEmpty && currentRoom == bridge.hostA.roomId;
+    final token = (inRoomA
+            ? bridge.audienceSubscription.tokenA
+            : bridge.audienceSubscription.tokenB)
+        .trim();
+    final userId = liveZegoUserId.trim().isNotEmpty
+        ? liveZegoUserId.trim()
+        : _currentUserId();
+    if (userId.isEmpty) return;
+
+    try {
+      final config = ZegoRoomConfig.defaultConfig()..isUserStatusNotify = true;
+      if (token.isNotEmpty) config.token = token;
+      final result = await ZegoExpressEngine.instance.loginRoom(
+        bridgeRoom,
+        ZegoUser(userId, userId),
+        config: config,
+      );
+      if (result.errorCode == 0) {
+        _pkBridgeRoomId = bridgeRoom;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> leavePkBridgeRoom() async {
+    final room = _pkBridgeRoomId;
+    if (room == null || room.isEmpty) return;
+    _pkBridgeRoomId = null;
+    try {
+      await ZegoExpressEngine.instance.logoutRoom(room);
+    } catch (_) {}
+  }
+
+  bool _pkIdsMatch(String a, String b) {
+    final left = a.trim();
+    final right = b.trim();
+    if (left.isEmpty || right.isEmpty) return false;
+    if (left == right) return true;
+    final sanitizedLeft = ZegoLiveIdUtils.sanitizeUserId(left);
+    final sanitizedRight = ZegoLiveIdUtils.sanitizeUserId(right);
+    return sanitizedLeft.isNotEmpty && sanitizedLeft == sanitizedRight;
+  }
+
+  /// True when this PK pane is the logged-in host who is publishing.
+  bool pkPaneIsLocalPublisher(String hostUserId) {
+    if (!isHost.value) return false;
+    return _pkIdsMatch(hostUserId, _currentUserId()) ||
+        _pkIdsMatch(hostUserId, liveZegoUserId);
+  }
+
+  /// Stream id to play for a PK host who is not the local publisher.
+  ///
+  /// Live streaming does not put the opponent in the local ZegoUIKit room, so
+  /// the pane has to play the bridge stream (or this room's host stream).
+  String pkExpressStreamIdForHost(String hostUserId) {
+    if (Get.isRegistered<PkV1Controller>()) {
+      final bridge = Get.find<PkV1Controller>().rtcBridge.value;
+      if (bridge != null) {
+        final hostAStream = bridge.hostA.streamId.trim();
+        final hostBStream = bridge.hostB.streamId.trim();
+        if (_pkIdsMatch(hostUserId, bridge.hostA.hostId) &&
+            hostAStream.isNotEmpty) {
+          return hostAStream;
+        }
+        if (_pkIdsMatch(hostUserId, bridge.hostB.hostId) &&
+            hostBStream.isNotEmpty) {
+          return hostBStream;
+        }
+        final room = liveZegoRoomId.trim();
+        final sub = bridge.audienceSubscription;
+        final roomAPlay = sub.roomAStreamToPlay.trim();
+        final roomBPlay = sub.roomBStreamToPlay.trim();
+        if (room.isNotEmpty &&
+            room == bridge.hostA.roomId &&
+            !_pkIdsMatch(hostUserId, bridge.hostA.hostId) &&
+            roomAPlay.isNotEmpty) {
+          return roomAPlay;
+        }
+        if (room.isNotEmpty &&
+            room == bridge.hostB.roomId &&
+            !_pkIdsMatch(hostUserId, bridge.hostB.hostId) &&
+            roomBPlay.isNotEmpty) {
+          return roomBPlay;
+        }
+      }
+    }
+    if (!pkPaneIsLocalPublisher(hostUserId) &&
+        _pkIdsMatch(hostUserId, _resolvedHostId())) {
+      return livePlayStreamId.trim();
+    }
+    return '';
+  }
+
   /// Ensures host media is ready when PK battle starts.
   ///
   /// Video rooms: force camera + mic on for live PK panes.
   /// Audio rooms: voice-only — keep camera off (avatar/cover panes only).
+  /// Live streams and video rooms keep both hosts on camera for the whole PK.
+  bool get pkRequiresHostVideo => isLiveStreamingSession || isVideoRoom;
+
   void ensurePkHostVideoReady() {
     if (!isHost.value) return;
-    if (isAudioRoom) {
+    if (!pkRequiresHostVideo) {
       _ensurePkHostMicOnly();
       Future.delayed(const Duration(milliseconds: 400), _ensurePkHostMicOnly);
       Future.delayed(const Duration(milliseconds: 1000), _ensurePkHostMicOnly);
@@ -765,8 +902,8 @@ class LiveBroadcastController extends GetxController {
 
   void _turnOnPkHostMedia() {
     if (!isHost.value) return;
-    // Never force camera in audio rooms (voice-only PK).
-    if (isAudioRoom) {
+    // Audio-room PK stays voice-only. Live and video-room PK keep cameras on.
+    if (!pkRequiresHostVideo) {
       _ensurePkHostMicOnly();
       return;
     }
@@ -784,9 +921,12 @@ class LiveBroadcastController extends GetxController {
     try {
       if (isAudioVideoRoom) {
         // Party video rooms use the group-call Zego engine (not live-streaming).
-        unawaited(setPartyCamera(true));
+        ZegoUIKit().turnCameraOn(true);
         ZegoUIKit().turnMicrophoneOn(true);
+        isCameraOff.value = false;
         isMicMuted.value = false;
+        _pkForcedCameraOn = true;
+        unawaited(setPartyCamera(true));
         return;
       }
       // Live-stream host path.
@@ -1375,11 +1515,7 @@ class LiveBroadcastController extends GetxController {
           coinsBalance.value = parseWalletAmount(data['remaining_coins']);
         }
         final total = data['luckyRewardCoins'] ?? reward['rewardCoins'];
-        final won =
-            luckySendShouldBroadcast(data) &&
-            total != null &&
-            (data['luckyRewardTriggered'] == true ||
-                reward['rewardTriggered'] == true);
+        final won = luckySendShouldBroadcast(data) && luckyRewardWasWon(data);
         if (won) {
           final wonTotal = parseWalletAmount(total);
           final tx =
@@ -5400,13 +5536,21 @@ class LiveBroadcastController extends GetxController {
   /// Local camera for a video party room. Beauty is armed before the first on.
   Future<void> setPartyCamera(bool on) async {
     if (!isVideoRoom || isLiveStreamingSession) return;
-    if (on) await _applyUikitBeauty();
+    if (on) {
+      try {
+        await _applyUikitBeauty();
+      } catch (_) {}
+    }
     try {
       ZegoUIKit().turnCameraOn(on);
       isCameraOff.value = !on;
       if (on) _videoRoomCameraOpened = true;
     } catch (_) {}
-    if (on && _videoRoomEffectsReady) await _applyUikitBeauty();
+    if (on && _videoRoomEffectsReady) {
+      try {
+        await _applyUikitBeauty();
+      } catch (_) {}
+    }
   }
 
   Future<void> _applyUikitBeauty() async {
@@ -7286,15 +7430,15 @@ class LiveBroadcastController extends GetxController {
 
   void toggleCamera() {
     if (!isVideoRoom) return;
+    if (isHost.value && isInRoomPkActive && !isCameraOff.value) {
+      _showRoomToast(
+        'PK Battle',
+        'Camera stays on during a PK battle.',
+        isWarning: true,
+      );
+      return;
+    }
     if (isLiveStreamingSession) {
-      if (isHost.value && isInRoomPkActive && !isCameraOff.value) {
-        _showRoomToast(
-          'PK Battle',
-          'Camera stays on during a PK battle.',
-          isWarning: true,
-        );
-        return;
-      }
       isCameraOff.toggle();
       return;
     }
@@ -7376,6 +7520,14 @@ class LiveBroadcastController extends GetxController {
   /// Same camera toggle the room dock used.
   void toggleDockCamera() {
     if (!isVideoRoom) return;
+    if (isHost.value && isInRoomPkActive && !isCameraOff.value) {
+      _showRoomToast(
+        'PK Battle',
+        'Camera stays on during a PK battle.',
+        isWarning: true,
+      );
+      return;
+    }
     if (isLiveStreamingSession) {
       toggleCamera();
       return;

@@ -2224,35 +2224,44 @@ class _StableZegoExpressLiveStreamingState
 
   Future<void> _startMedia(int viewId) async {
     if (!mounted) return;
+    _controller.attachLiveExpressCanvas(viewId, () => _bindLiveCanvas(viewId));
     try {
-      final canvas = express.ZegoCanvas.view(viewId)
-        ..viewMode = express.ZegoViewMode.AspectFill;
-
-      if (widget.isHost) {
-        // Free beauty must be armed before preview, or the camera ignores it.
-        await _controller.applyExpressBeautyAfterEngineReady();
-        await express.ZegoExpressEngine.instance.enableCamera(
-          widget.cameraEnabled,
-        );
-        await express.ZegoExpressEngine.instance.muteMicrophone(false);
-        await express.ZegoExpressEngine.instance.useFrontCamera(
-          _controller.isFrontCamera.value,
-        );
-        await express.ZegoExpressEngine.instance.startPreview(canvas: canvas);
-        await express.ZegoExpressEngine.instance.startPublishingStream(
-          widget.publishStreamId.trim(),
-        );
-      } else {
-        final streamId = widget.playStreamId.trim();
-        _activePlayStreamId = streamId;
-        await express.ZegoExpressEngine.instance.startPlayingStream(
-          streamId,
-          canvas: canvas,
-        );
-      }
+      await _bindLiveCanvas(viewId);
     } catch (error) {
       _fail('Unable to attach live video: $error');
     }
+  }
+
+  /// Points the existing publish/play at [viewId] without logging in again.
+  /// PK panes call this to hand the camera back when the battle ends.
+  Future<void> _bindLiveCanvas(int viewId) async {
+    final canvas = express.ZegoCanvas.view(viewId)
+      ..viewMode = express.ZegoViewMode.AspectFill;
+
+    if (widget.isHost) {
+      // Free beauty must be armed before preview, or the camera ignores it.
+      await _controller.applyExpressBeautyAfterEngineReady();
+      await express.ZegoExpressEngine.instance.enableCamera(
+        widget.cameraEnabled,
+      );
+      await express.ZegoExpressEngine.instance.muteMicrophone(false);
+      await express.ZegoExpressEngine.instance.useFrontCamera(
+        _controller.isFrontCamera.value,
+      );
+      await express.ZegoExpressEngine.instance.startPreview(canvas: canvas);
+      await express.ZegoExpressEngine.instance.startPublishingStream(
+        widget.publishStreamId.trim(),
+      );
+      return;
+    }
+
+    final streamId = widget.playStreamId.trim();
+    _activePlayStreamId = streamId;
+    if (streamId.isEmpty) return;
+    await express.ZegoExpressEngine.instance.startPlayingStream(
+      streamId,
+      canvas: canvas,
+    );
   }
 
   Future<void> _applyCameraState(bool enabled) async {
@@ -2393,6 +2402,7 @@ class _StableZegoExpressLiveStreamingState
 
     final viewId = _canvasViewId;
     if (viewId != null) {
+      _controller.detachLiveExpressCanvas(viewId);
       try {
         await express.ZegoExpressEngine.instance.destroyCanvasView(viewId);
       } catch (_) {}

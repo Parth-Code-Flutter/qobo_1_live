@@ -51,7 +51,14 @@ class MallController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    selectedPreviewItem.value = storeItems[1]?[0];
+    final args = Get.arguments;
+    if (args is Map) {
+      final tab = args['tab'];
+      if (tab is int && tabs.any((item) => item['id'] == tab)) {
+        selectedTab.value = tab;
+      }
+    }
+    selectedPreviewItem.value = storeItems[selectedTab.value]?[0];
     fetchMall();
   }
 

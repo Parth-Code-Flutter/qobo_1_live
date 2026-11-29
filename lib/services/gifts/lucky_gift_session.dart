@@ -289,9 +289,7 @@ class LuckyGiftSession extends ChangeNotifier {
         }
         final coins = readLuckyDiamondBalance(data);
         if (coins != null) balance = coins;
-        final won =
-            data['luckyRewardTriggered'] == true ||
-            reward['rewardTriggered'] == true;
+        final won = luckyRewardWasWon(data);
         message = data['idempotent'] == true
             ? 'Previous send confirmed. Refreshing balance…'
             : won

@@ -62,34 +62,15 @@ class PointCenterView extends GetView<PointCenterController> {
           border: Border.all(color: AppLightUi.border),
           boxShadow: AppLightUi.cardShadow,
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: _balanceItem(
-                icon: const AppCoinIcon(size: 26, color: Color(0xFFFFCF5D)),
-                label: 'Coins Balance',
-                value: _formatNumber(controller.coinsBalance.value),
-                accent: const Color(0xFFFFCF5D),
-              ),
-            ),
-            Container(
-              width: 1,
-              height: 50,
-              color: AppLightUi.border,
-            ),
-            Expanded(
-              child: _balanceItem(
-                icon: const Icon(
-                  Icons.stars_rounded,
-                  color: Color(0xFF42E8E0),
-                  size: 28,
-                ),
-                label: 'Points Balance',
-                value: _formatNumber(controller.pointsBalance.value),
-                accent: const Color(0xFF42E8E0),
-              ),
-            ),
-          ],
+        child: _balanceItem(
+          icon: const Icon(
+            Icons.stars_rounded,
+            color: Color(0xFF42E8E0),
+            size: 28,
+          ),
+          label: 'Points Balance',
+          value: _formatNumber(controller.pointsBalance.value),
+          accent: const Color(0xFF42E8E0),
         ),
       ),
     );

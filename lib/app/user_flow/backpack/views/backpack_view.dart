@@ -708,6 +708,7 @@ class _PurchasedFrameCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isEquipped = frame['isEquipped'] == true;
+    final isExpired = frame['isExpired'] == true;
     final isVip = frame['isVip'] == true;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
@@ -744,7 +745,9 @@ class _PurchasedFrameCard extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: isVip
+                color: isExpired
+                    ? Colors.redAccent.withValues(alpha: 0.16)
+                    : isVip
                     ? const Color(0xFFFFD700)
                     : isEquipped
                     ? Colors.green
@@ -752,13 +755,17 @@ class _PurchasedFrameCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: AppText(
-                text: isVip
+                text: isExpired
+                    ? 'EXPIRED'
+                    : isVip
                     ? (isEquipped ? 'VIP ACTIVE' : 'VIP')
                     : isEquipped
                     ? 'ACTIVE'
                     : 'OWNED',
                 fontSize: 9,
-                color: isVip
+                color: isExpired
+                    ? Colors.redAccent
+                    : isVip
                     ? kColorText
                     : isEquipped
                     ? kColorWhite
@@ -794,19 +801,23 @@ class _PurchasedFrameCard extends StatelessWidget {
             height: 34,
             child: appButton(
               onPressed: onEquip,
-              buttonText: isEquipped
+              buttonText: isExpired
+                  ? 'Renew'
+                  : isEquipped
                   ? 'Unequip'
                   : isVip
                   ? 'Equip Entry'
                   : 'Equip Frame',
-              buttonColor: isEquipped
+              buttonColor: isExpired
+                  ? const Color(0xFFFFF1E6)
+                  : isEquipped
                   ? const Color(0xFFF1E6B8)
                   : kColorPrimary,
-              textColor: isEquipped ? kColorText : kColorWhite,
+              textColor: isExpired || isEquipped ? kColorText : kColorWhite,
               borderRadius: 17,
               textStyle: TextStyles.kSemiBoldPoppins(
                 fontSize: TextStyles.k12FontSize,
-                colors: isEquipped ? kColorText : kColorWhite,
+                colors: isExpired || isEquipped ? kColorText : kColorWhite,
               ),
             ),
           ),

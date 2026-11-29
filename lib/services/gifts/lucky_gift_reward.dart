@@ -40,6 +40,10 @@ class LuckyGiftRewardNotice {
         'coins',
       ]),
     );
+    if (data['luckyRewardTriggered'] == false ||
+        data['lucky_reward_triggered'] == false) {
+      return null;
+    }
     if (total <= 0) return null;
 
     final sender =
@@ -124,6 +128,25 @@ class LuckyGiftRewardNotice {
 /// A retried lucky send must not announce the clip or the win a second time.
 bool luckySendShouldBroadcast(Map<dynamic, dynamic> data) =>
     data['idempotent'] != true;
+
+/// Win celebration only when the server says this send actually won coins.
+///
+/// Reaching the combo is not enough: `luckyRewardTriggered` stays false when
+/// the probability roll misses or the sender already won twice today.
+bool luckyRewardWasWon(Map<dynamic, dynamic> data) {
+  if (data['luckyRewardTriggered'] != true &&
+      data['lucky_reward_triggered'] != true) {
+    return false;
+  }
+  final reward = _map(data['luckyReward']) ?? _map(data['lucky_reward']);
+  final coins = parseWalletAmount(
+    data['luckyRewardCoins'] ??
+        data['lucky_reward_coins'] ??
+        reward?['rewardCoins'] ??
+        reward?['reward_coins'],
+  );
+  return coins > 0;
+}
 
 /// Diamonds left after a lucky send. Accepts camelCase and the newer snake_case.
 int? readLuckyDiamondBalance(Map<dynamic, dynamic> data) {

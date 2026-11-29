@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:zego_express_engine/zego_express_engine.dart' as express;
 import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
@@ -534,22 +537,53 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
 
     final controller = Get.find<LiveBroadcastController>();
     return Obx(() {
-      // Rebuild when camera / zego connection changes so PK panes refresh.
+      // Rebuild when camera / zego connection / PK bridge changes.
       final _ = controller.isCameraOff.value;
       final connected = controller.isZegoConnected.value;
+      final bindLocalCamera = controller.isHost.value &&
+          (widget.preferLocalUser ||
+              controller.pkPaneIsLocalPublisher(widget.userId));
+      final streamId = controller.pkExpressStreamIdForHost(widget.userId);
 
       // Audio-room PK stays voice-only — never mount live camera tiles.
       if (controller.isAudioRoom) {
         return _fallbackAvatar();
       }
 
+      // Live streaming publishes on Zego Express. The full-screen feed is
+      // hidden during PK, so each host pane has to show that Express video.
+      if (controller.isLiveStreamingSession) {
+        if (!connected) return _fallbackAvatar();
+        if (bindLocalCamera || streamId.isNotEmpty) {
+          return PkExpressHostVideo(
+            key: ValueKey(
+              'pk-live-${widget.userId}-$bindLocalCamera-$streamId',
+            ),
+            localPublisher: bindLocalCamera,
+            streamId: streamId,
+            fallback: _fallbackAvatar(),
+          );
+        }
+        return _fallbackAvatar();
+      }
+
       if (!connected || !_screenUtilReady) {
+        if (streamId.isNotEmpty && !bindLocalCamera) {
+          return PkExpressHostVideo(
+            key: ValueKey('pk-play-${widget.userId}-$streamId'),
+            localPublisher: false,
+            streamId: streamId,
+            fallback: _fallbackAvatar(),
+          );
+        }
         return _fallbackAvatar();
       }
 
       ZegoUIKitUser? zegoUser;
       try {
-        if (widget.preferLocalUser) {
+        // Only the publishing host binds the local camera. Viewers on "their"
+        // side must still see that room's host, not their own switched-off camera.
+        if (bindLocalCamera) {
           final local = ZegoUIKit().getLocalUser();
           if (local.id.trim().isNotEmpty) {
             zegoUser = local;
@@ -568,9 +602,20 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
               break;
             }
           }
-          zegoUser ??= ZegoUIKitUser(id: zegoId, name: widget.name);
         }
       } catch (_) {
+        zegoUser = null;
+      }
+
+      if (zegoUser == null) {
+        if (streamId.isNotEmpty) {
+          return PkExpressHostVideo(
+            key: ValueKey('pk-play-${widget.userId}-$streamId'),
+            localPublisher: false,
+            streamId: streamId,
+            fallback: _fallbackAvatar(),
+          );
+        }
         return _fallbackAvatar();
       }
 
@@ -582,7 +627,8 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
           return _fallbackAvatar();
         },
         avatarConfig: ZegoAvatarConfig(
-          showInAudioMode: true,
+          // Video-room PK must show the camera, not the audio-mode avatar.
+          showInAudioMode: false,
           showSoundWavesInAudioMode: false,
           builder: (context, size, user, extraInfo) {
             return AppUserAvatar(
@@ -661,5 +707,117 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
         );
       },
     );
+  }
+}
+
+/// Live-stream PK video. The battle hides the full-screen Express feed, so each
+/// host pane renders its own canvas: the publisher's camera, or a played stream.
+class PkExpressHostVideo extends StatefulWidget {
+  const PkExpressHostVideo({
+    super.key,
+    required this.localPublisher,
+    required this.streamId,
+    required this.fallback,
+  });
+
+  final bool localPublisher;
+  final String streamId;
+  final Widget fallback;
+
+  @override
+  State<PkExpressHostVideo> createState() => _PkExpressHostVideoState();
+}
+
+class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
+  Widget? _view;
+  int? _viewId;
+  var _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.localPublisher && widget.streamId.trim().isEmpty) {
+      _failed = true;
+      return;
+    }
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    try {
+      final view = await express.ZegoExpressEngine.instance.createCanvasView((
+        viewId,
+      ) {
+        _viewId = viewId;
+        unawaited(_attach(viewId));
+      });
+      if (!mounted) return;
+      setState(() => _view = view);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _attach(int viewId) async {
+    final canvas = express.ZegoCanvas.view(viewId)
+      ..viewMode = express.ZegoViewMode.AspectFill;
+    final engine = express.ZegoExpressEngine.instance;
+    if (widget.localPublisher) {
+      await engine.enableCamera(true);
+      await engine.startPreview(canvas: canvas);
+      if (Get.isRegistered<LiveBroadcastController>()) {
+        Get.find<LiveBroadcastController>().isCameraOff.value = false;
+      }
+      return;
+    }
+    final streamId = widget.streamId.trim();
+    if (streamId.isEmpty) return;
+    if (Get.isRegistered<LiveBroadcastController>()) {
+      await Get.find<LiveBroadcastController>().ensurePkBridgeRoomJoined();
+    }
+    await engine.startPlayingStream(streamId, canvas: canvas);
+  }
+
+  @override
+  void dispose() {
+    final viewId = _viewId;
+    final streamId = widget.streamId.trim();
+    final localPublisher = widget.localPublisher;
+    unawaited(_release(viewId, streamId, localPublisher));
+    super.dispose();
+  }
+
+  Future<void> _release(
+    int? viewId,
+    String streamId,
+    bool localPublisher,
+  ) async {
+    LiveBroadcastController? live;
+    if (Get.isRegistered<LiveBroadcastController>()) {
+      live = Get.find<LiveBroadcastController>();
+    }
+    final roomPlay = live?.livePlayStreamId.trim() ?? '';
+    final roomPublish = live?.livePublishStreamId.trim() ?? '';
+    final sharesRoomStream =
+        streamId.isNotEmpty &&
+        (streamId == roomPlay || streamId == roomPublish);
+    try {
+      if (localPublisher || sharesRoomStream) {
+        await live?.restoreLiveExpressCanvas();
+      } else if (streamId.isNotEmpty) {
+        await express.ZegoExpressEngine.instance.stopPlayingStream(streamId);
+      }
+    } catch (_) {}
+    if (viewId == null) return;
+    try {
+      await express.ZegoExpressEngine.instance.destroyCanvasView(viewId);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed || _view == null) return widget.fallback;
+    return _view!;
   }
 }
