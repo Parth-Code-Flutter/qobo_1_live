@@ -1,14 +1,26 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
+import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
 
 void main() {
-  tearDown(Get.reset);
+  final created = <LiveBroadcastController>[];
+
+  tearDown(() {
+    // Release PK bridge workers so earlier controllers don't react to later tests.
+    for (final controller in created) {
+      controller.onClose();
+    }
+    created.clear();
+    Get.reset();
+  });
 
   LiveBroadcastController _controllerWithArgs(Map<String, dynamic> args) {
     Get.testMode = true;
     Get.routing.args = args;
-    return LiveBroadcastController();
+    final controller = LiveBroadcastController();
+    created.add(controller);
+    return controller;
   }
 
   test('VIDEO create args open group-call UI even without payload type', () {
@@ -75,6 +87,98 @@ void main() {
     expect(controller.isCameraOff.value, isTrue);
     controller.toggleCamera();
     expect(controller.isCameraOff.value, isFalse);
+  });
+
+  group('PK host camera lock', () {
+    tearDown(() => PkLiveRoomBridge.setActive(false));
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    test(
+      'live stream host with camera off gets it turned on at PK start',
+      () async {
+        final controller = _controllerWithArgs({
+          'isHost': true,
+          'roomType': 'LIVE_STREAM',
+          'roomData': {
+            'type': 'live_stream',
+            'id': 'live-pk-1',
+            'room_id': 'live-pk-1',
+            'zegoLiveId': 'live-pk-1',
+          },
+        });
+        controller.onInit();
+        controller.toggleCamera();
+        expect(controller.isCameraOff.value, isTrue);
+
+        PkLiveRoomBridge.setActive(true);
+        await settle();
+
+        expect(controller.isPkHostCameraLocked, isTrue);
+        expect(controller.isCameraOff.value, isFalse);
+      },
+    );
+
+    test('camera cannot be switched off during PK and unlocks after', () async {
+      final controller = _controllerWithArgs({
+        'isHost': true,
+        'roomType': 'LIVE_STREAM',
+        'roomData': {
+          'type': 'live_stream',
+          'id': 'live-pk-2',
+          'room_id': 'live-pk-2',
+          'zegoLiveId': 'live-pk-2',
+        },
+      });
+      controller.onInit();
+
+      PkLiveRoomBridge.setActive(true);
+      await settle();
+      expect(controller.isCameraOff.value, isFalse);
+
+      controller.isCameraOff.value = true;
+      await settle();
+      expect(controller.isCameraOff.value, isFalse);
+
+      PkLiveRoomBridge.setActive(false);
+      await settle();
+      expect(controller.isPkHostCameraLocked, isFalse);
+      controller.toggleCamera();
+      expect(controller.isCameraOff.value, isTrue);
+    });
+
+    test('audio room host is never locked', () {
+      final audioHost = _controllerWithArgs({
+        'isHost': true,
+        'roomType': 'AUDIO',
+        'roomData': {'id': 'room-pk-audio'},
+      });
+      audioHost.onInit();
+      // Flag only; the bridge would drive the voice-only mic path (needs Zego).
+      audioHost.isPkBattleActive.value = true;
+
+      expect(audioHost.isInRoomPkActive, isTrue);
+      expect(audioHost.isPkHostCameraLocked, isFalse);
+    });
+
+    test('viewers are never locked', () async {
+      final viewer = _controllerWithArgs({
+        'isHost': false,
+        'roomType': 'LIVE_STREAM',
+        'roomData': {
+          'type': 'live_stream',
+          'id': 'live-pk-3',
+          'room_id': 'live-pk-3',
+          'zegoLiveId': 'live-pk-3',
+        },
+      });
+      viewer.onInit();
+
+      PkLiveRoomBridge.setActive(true);
+      await settle();
+
+      expect(viewer.isPkHostCameraLocked, isFalse);
+    });
   });
 
   test('legacy VIDEO nav + live_stream type still opens live UI', () {

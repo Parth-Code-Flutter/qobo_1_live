@@ -240,6 +240,7 @@ class LiveBroadcastController extends GetxController {
   final Set<String> _promptedJoinRequestIds = <String>{};
   VoidCallback? _viewerCountListener;
   Worker? _pkActiveWorker;
+  Worker? _pkCameraGuardWorker;
   var _exitReported = false;
   var _hostEndConfirmed = false;
   var _giftSendInFlight = false;
@@ -321,6 +322,12 @@ class LiveBroadcastController extends GetxController {
       } else {
         restoreCameraAfterPk();
       }
+    });
+    // PK may already be running when this controller attaches (e.g. rejoin).
+    if (PkLiveRoomBridge.isActive.value) ensurePkHostVideoReady();
+    // Anything that flips the camera off mid-battle is undone straight away.
+    _pkCameraGuardWorker = ever<bool>(isCameraOff, (off) {
+      if (off && isPkHostCameraLocked) ensurePkHostVideoReady();
     });
     // Host + audience both read the host session total for the AppBar pill.
     _startSessionEarningsPolling();
@@ -2591,6 +2598,8 @@ class LiveBroadcastController extends GetxController {
   void onExpressLiveRoomLogined() {
     isZegoConnected.value = true;
     clearConnectionIssue();
+    // Reconnect mid-battle must not leave the host camera off.
+    if (isPkHostCameraLocked) ensurePkHostVideoReady();
   }
 
   void onExpressLiveRoomDisconnected(String message) {
@@ -5400,6 +5409,7 @@ class LiveBroadcastController extends GetxController {
   /// Local camera for a video party room. Beauty is armed before the first on.
   Future<void> setPartyCamera(bool on) async {
     if (!isVideoRoom || isLiveStreamingSession) return;
+    if (!on && isPkHostCameraLocked) return;
     if (on) await _applyUikitBeauty();
     try {
       ZegoUIKit().turnCameraOn(on);
@@ -7196,6 +7206,28 @@ class LiveBroadcastController extends GetxController {
         pk.stage.value == PkArenaStage.finished;
   }
 
+  /// Host camera must stay on for the whole PK in live streams and video
+  /// rooms. Audio rooms are voice-only, so they are never locked.
+  bool get isPkHostCameraLocked =>
+      isHost.value && isVideoRoom && isInRoomPkActive;
+
+  /// Returns true (and re-enables video) when a camera-off request must be
+  /// refused because a PK battle is running.
+  bool _refuseCameraOffDuringPk({required bool cameraIsOn}) {
+    if (!isPkHostCameraLocked) return false;
+    if (cameraIsOn) {
+      _showRoomToast(
+        'PK Battle',
+        'Camera stays on during a PK battle.',
+        isWarning: true,
+      );
+    } else {
+      // Camera was off (e.g. permission just granted): tapping turns it on.
+      ensurePkHostVideoReady();
+    }
+    return true;
+  }
+
   void setPkBattleActive(bool active) {
     isPkBattleActive.value = active;
     PkLiveRoomBridge.setActive(active);
@@ -7287,14 +7319,7 @@ class LiveBroadcastController extends GetxController {
   void toggleCamera() {
     if (!isVideoRoom) return;
     if (isLiveStreamingSession) {
-      if (isHost.value && isInRoomPkActive && !isCameraOff.value) {
-        _showRoomToast(
-          'PK Battle',
-          'Camera stays on during a PK battle.',
-          isWarning: true,
-        );
-        return;
-      }
+      if (_refuseCameraOffDuringPk(cameraIsOn: !isCameraOff.value)) return;
       isCameraOff.toggle();
       return;
     }
@@ -7303,9 +7328,11 @@ class LiveBroadcastController extends GetxController {
       if (isAudioVideoRoom) {
         final userId = ZegoUIKit().getLocalUser().id;
         final isOn = ZegoUIKit().getCameraStateNotifier(userId).value;
+        if (_refuseCameraOffDuringPk(cameraIsOn: isOn)) return;
         unawaited(setPartyCamera(!isOn));
         return;
       }
+      if (_refuseCameraOffDuringPk(cameraIsOn: !isCameraOff.value)) return;
       final camera =
           ZegoUIKitPrebuiltLiveStreamingController().audioVideo.camera;
       camera.switchState();
@@ -7383,6 +7410,7 @@ class LiveBroadcastController extends GetxController {
     final userId = ZegoUIKit().getLocalUser().id;
     if (userId.isEmpty || !isZegoConnected.value) return;
     final isOn = ZegoUIKit().getCameraStateNotifier(userId).value;
+    if (_refuseCameraOffDuringPk(cameraIsOn: isOn)) return;
     unawaited(setPartyCamera(!isOn));
   }
 
@@ -7790,6 +7818,8 @@ class LiveBroadcastController extends GetxController {
     _luckySession?.dispose();
     _pkActiveWorker?.dispose();
     _pkActiveWorker = null;
+    _pkCameraGuardWorker?.dispose();
+    _pkCameraGuardWorker = null;
     LuckyDemoCelebration.dismiss();
     LuckyGiftTrail.dismiss();
     CoinFlyOverlay.dismiss();

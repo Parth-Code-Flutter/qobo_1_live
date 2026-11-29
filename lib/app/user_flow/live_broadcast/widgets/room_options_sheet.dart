@@ -318,6 +318,16 @@ class _RoomOptionsSheetState extends State<RoomOptionsSheet> {
         off: off,
       );
     }
+    if (option.action == _RoomOptionAction.camera) {
+      final pkLocked = controller?.isPkHostCameraLocked ?? false;
+      return (
+        icon: pkLocked ? Icons.lock_rounded : option.icon,
+        label: pkLocked ? 'On in PK' : option.label,
+        color: option.color,
+        gradient: option.gradient,
+        off: false,
+      );
+    }
     return (
       icon: option.icon,
       label: option.label,
