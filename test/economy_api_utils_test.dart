@@ -27,4 +27,28 @@ void main() {
       expect(formatWholeUsdFromCoins(100000), r'$10');
     });
   });
+
+  group('gift send balance', () {
+    test('reads userCoins or remaining_diamonds from the response', () {
+      expect(
+        readGiftSendBalance({
+          'data': {'userCoins': 1020, 'remaining_diamonds': 1000},
+        }),
+        1020,
+      );
+      expect(
+        readGiftSendBalance({
+          'data': {'remaining_diamonds': 950},
+        }),
+        950,
+      );
+      expect(
+        readGiftSendBalance({
+          'data': {'transactionId': 'tx'},
+        }),
+        isNull,
+      );
+      expect(readGiftSendBalance(null), isNull);
+    });
+  });
 }

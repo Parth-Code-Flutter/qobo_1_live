@@ -33,6 +33,25 @@ int giftSpendDiamonds(Map data) {
   return 0;
 }
 
+/// Balance a gift send echoes back (`userCoins` or `remaining_diamonds`).
+///
+/// Returns null when the response has neither, so callers keep their value
+/// or refetch the wallet. Accepts the raw response or its `data` map.
+int? readGiftSendBalance(Map? response) {
+  if (response == null) return null;
+  final data = response['data'] is Map ? response['data'] as Map : response;
+  for (final key in const [
+    'userCoins',
+    'user_coins',
+    'remaining_diamonds',
+    'remainingDiamonds',
+  ]) {
+    final value = data[key];
+    if (value != null) return parseWalletAmount(value);
+  }
+  return null;
+}
+
 /// True when wallet diamonds cover [giftPrice] × [count].
 bool canAffordGift({
   required int diamonds,

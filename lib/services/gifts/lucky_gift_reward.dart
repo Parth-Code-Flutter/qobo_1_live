@@ -11,6 +11,7 @@ class LuckyGiftRewardNotice {
     required this.bonus,
     required this.combo,
     required this.roomId,
+    this.timestamp = '',
   });
 
   final String id;
@@ -22,6 +23,10 @@ class LuckyGiftRewardNotice {
   final int combo;
   final String roomId;
 
+  /// Server time of the win. `lucky_gift_reward` and its `lucky_win` alias
+  /// carry the same value, which keeps the pair from announcing twice.
+  final String timestamp;
+
   String get chatLine {
     final who = winnerName.trim().isEmpty ? 'Someone' : winnerName.trim();
     final gift = giftName.trim().isEmpty ? 'a Lucky gift' : giftName.trim();
@@ -29,8 +34,12 @@ class LuckyGiftRewardNotice {
   }
 
   /// Returns null unless this payload is a real win (coins above zero).
+  ///
+  /// A payload that says the reward was not triggered is never a win, even if
+  /// it carries a coin amount.
   static LuckyGiftRewardNotice? tryParse(Map<dynamic, dynamic> raw) {
     final data = _unwrap(raw);
+    if (_rewardExplicitlyNotTriggered(data)) return null;
     final total = parseWalletAmount(
       _first(data, const [
         'luckyRewardCoins',
@@ -117,8 +126,42 @@ class LuckyGiftRewardNotice {
         'zegoLiveId',
         'zego_live_id',
       ]),
+      timestamp: _text(data, const ['timestamp', 'createdAt', 'created_at']),
     );
   }
+}
+
+/// Coins the sender won on this send, or 0 when there was no win.
+///
+/// Reaching the combo threshold only rolls a chance, so a win needs the server
+/// to say `luckyRewardTriggered == true` and a positive coin amount. Accepts
+/// the flat fields and the nested `luckyReward` block.
+int luckyWinCoins(Map<dynamic, dynamic> data) {
+  final reward = _map(data['luckyReward']) ?? _map(data['lucky_reward']);
+  final triggered =
+      data['luckyRewardTriggered'] == true ||
+      data['lucky_reward_triggered'] == true ||
+      reward?['rewardTriggered'] == true ||
+      reward?['reward_triggered'] == true;
+  if (!triggered) return 0;
+  final coins = parseWalletAmount(
+    _first(data, const ['luckyRewardCoins', 'lucky_reward_coins']) ??
+        _first(reward ?? const {}, const ['rewardCoins', 'reward_coins']),
+  );
+  return coins > 0 ? coins : 0;
+}
+
+bool _rewardExplicitlyNotTriggered(Map<dynamic, dynamic> data) {
+  final reward = _map(data['luckyReward']) ?? _map(data['lucky_reward']);
+  for (final value in [
+    data['luckyRewardTriggered'],
+    data['lucky_reward_triggered'],
+    reward?['rewardTriggered'],
+    reward?['reward_triggered'],
+  ]) {
+    if (value == false) return true;
+  }
+  return false;
 }
 
 /// A retried lucky send must not announce the clip or the win a second time.

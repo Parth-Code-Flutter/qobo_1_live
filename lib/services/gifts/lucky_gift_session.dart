@@ -55,7 +55,7 @@ class LuckyGift {
   int get estimatedReward => estimatedBase + estimatedBonus;
   int remaining(int combo) => threshold > 0 ? threshold - combo % threshold : 0;
   String guidance(int combo) => threshold > 0
-      ? '${remaining(combo)} more sends • Est. $estimatedReward coins (+$rate%)'
+      ? '${remaining(combo)} more sends • Chance to win up to $estimatedReward coins (+$rate%)'
       : 'Tap to send this gift';
 }
 
@@ -289,14 +289,19 @@ class LuckyGiftSession extends ChangeNotifier {
         }
         final coins = readLuckyDiamondBalance(data);
         if (coins != null) balance = coins;
-        final won =
-            data['luckyRewardTriggered'] == true ||
-            reward['rewardTriggered'] == true;
+        // The threshold only rolls a chance. A win needs the server flag and coins.
+        final wonCoins = luckyWinCoins(data);
+        final combo = combos[tap.gift.id] ?? 0;
+        final remaining = parseWalletAmount(
+          reward['comboRemaining'] ?? tap.gift.remaining(combo),
+        );
         message = data['idempotent'] == true
             ? 'Previous send confirmed. Refreshing balance…'
-            : won
-            ? 'You won ${data['luckyRewardCoins'] ?? reward['rewardCoins'] ?? 0} Coins (includes ${data['luckyRewardBonus'] ?? reward['rewardBonus'] ?? 0} bonus)!'
-            : 'Combo ${combos[tap.gift.id]} • ${reward['comboRemaining'] ?? tap.gift.remaining(combos[tap.gift.id] ?? 0)} more for a Lucky win';
+            : wonCoins > 0
+            ? 'You won $wonCoins Coins (includes ${parseWalletAmount(data['luckyRewardBonus'] ?? reward['rewardBonus'])} bonus)!'
+            : remaining <= 0
+            ? 'Combo $combo • No Lucky win this time'
+            : 'Combo $combo • $remaining more for a chance to win';
         _pending = null;
         onSuccess(tap.gift, data, tap.host);
         _notify();

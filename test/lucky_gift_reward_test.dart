@@ -82,4 +82,68 @@ void main() {
       isFalse,
     );
   });
+
+  group('lucky win gating', () {
+    test('threshold reached without a win is not a win', () {
+      expect(
+        luckyWinCoins({
+          'luckyRewardTriggered': false,
+          'luckyRewardCoins': 0,
+          'luckyReward': {'rewardTriggered': false, 'currentCombo': 5},
+        }),
+        0,
+      );
+      // Coins without the trigger flag must not celebrate either.
+      expect(
+        luckyWinCoins({'luckyRewardTriggered': false, 'luckyRewardCoins': 70}),
+        0,
+      );
+      expect(luckyWinCoins({'luckyRewardCoins': 70}), 0);
+    });
+
+    test('a triggered win needs coins above zero', () {
+      expect(
+        luckyWinCoins({'luckyRewardTriggered': true, 'luckyRewardCoins': 70}),
+        70,
+      );
+      expect(
+        luckyWinCoins({'luckyRewardTriggered': true, 'luckyRewardCoins': 0}),
+        0,
+      );
+      expect(
+        luckyWinCoins({
+          'luckyReward': {'rewardTriggered': true, 'rewardCoins': 40},
+        }),
+        40,
+      );
+    });
+
+    test('a socket payload flagged as not triggered is ignored', () {
+      expect(
+        LuckyGiftRewardNotice.tryParse({
+          'event': 'lucky_win',
+          'luckyRewardTriggered': false,
+          'rewardCoins': 70,
+          'winner': {'id': 'u1', 'name': 'Niks'},
+        }),
+        isNull,
+      );
+    });
+
+    test('lucky_win alias payload parses like lucky_gift_reward', () {
+      final notice = LuckyGiftRewardNotice.tryParse({
+        'event': 'lucky_win',
+        'type': 'lucky_win',
+        'roomId': 'room-1',
+        'winner': {'id': 'u1', 'name': 'Niks'},
+        'rewardCoins': 70,
+        'rewardBonus': 20,
+        'timestamp': '2026-11-28T14:35:00.000Z',
+      });
+      expect(notice, isNotNull);
+      expect(notice!.total, 70);
+      expect(notice.bonus, 20);
+      expect(notice.timestamp, '2026-11-28T14:35:00.000Z');
+    });
+  });
 }

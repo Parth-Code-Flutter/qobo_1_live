@@ -1374,14 +1374,11 @@ class LiveBroadcastController extends GetxController {
         if (data['remaining_coins'] != null) {
           coinsBalance.value = parseWalletAmount(data['remaining_coins']);
         }
-        final total = data['luckyRewardCoins'] ?? reward['rewardCoins'];
-        final won =
-            luckySendShouldBroadcast(data) &&
-            total != null &&
-            (data['luckyRewardTriggered'] == true ||
-                reward['rewardTriggered'] == true);
+        // Reaching the threshold only rolls a chance, so a win needs the
+        // server flag plus coins above zero.
+        final wonTotal = luckyWinCoins(data);
+        final won = luckySendShouldBroadcast(data) && wonTotal > 0;
         if (won) {
-          final wonTotal = parseWalletAmount(total);
           final tx =
               (data['transaction_id'] ??
                       data['transactionId'] ??
@@ -4098,7 +4095,11 @@ class LiveBroadcastController extends GetxController {
       );
     }
 
+    // Show the balance from the response now, then confirm with the wallet.
+    final sentBalance = readGiftSendBalance(response);
+    if (sentBalance != null) diamondsBalance.value = sentBalance;
     unawaited(loadWalletBalance());
+    _announceLuckyWinFromGiftResponse(gift: gift, response: response);
 
     // Broadcast gift markers so every peer in the Zego room can celebrate.
     final giftLabel = GiftMediaUtils.buildChatLabel(
@@ -4140,6 +4141,42 @@ class LiveBroadcastController extends GetxController {
         'isSystem': true,
       });
     }
+  }
+
+  /// `send-gift` can roll a Lucky reward. Celebrate only a real win.
+  void _announceLuckyWinFromGiftResponse({
+    required Map<String, String> gift,
+    required Map<String, dynamic>? response,
+  }) {
+    final data = response?['data'];
+    if (data is! Map || !luckySendShouldBroadcast(data)) return;
+    final wonTotal = luckyWinCoins(data);
+    if (wonTotal <= 0) return;
+    final reward = data['luckyReward'] is Map ? data['luckyReward'] as Map : {};
+    final tx =
+        (data['transaction_id'] ?? data['transactionId'] ?? data['clientGiftId'])
+            ?.toString()
+            .trim() ??
+        '';
+    if (tx.isNotEmpty) _seenLuckyRewardIds.add(tx);
+    _lastLocalLuckyWinKey = '${gift['name'] ?? ''}|$wonTotal';
+    _lastLocalLuckyWinAt = DateTime.now();
+    chatMessages.add({
+      'sender': 'You',
+      'message': 'You won $wonTotal coins on ${gift['name'] ?? 'a Lucky gift'}',
+      'translation': '',
+      'isTranslated': false,
+      'isSystem': true,
+    });
+    final context = Get.overlayContext ?? Get.context;
+    if (context == null || !context.mounted) return;
+    LuckyDemoCelebration.show(
+      context,
+      reward: true,
+      total: wonTotal,
+      bonus: parseWalletAmount(data['luckyRewardBonus'] ?? reward['rewardBonus']),
+      combo: parseWalletAmount(data['combo'] ?? reward['currentCombo']),
+    );
   }
 
   /// Bottom-bar gift entry for standalone live streams.
@@ -4436,7 +4473,7 @@ class LiveBroadcastController extends GetxController {
       final name = (data['event'] ?? data['type'] ?? event)
           .toString()
           .toLowerCase();
-      if (!name.contains('lucky_gift_reward')) return;
+      if (!_isLuckyRewardEventName(name)) return;
       _showLuckyRewardFromSocket(data);
     };
 
@@ -4866,7 +4903,7 @@ class LiveBroadcastController extends GetxController {
       }
       return;
     }
-    if (normalizedEvent.contains('lucky_gift_reward')) {
+    if (_isLuckyRewardEventName(normalizedEvent)) {
       _showLuckyRewardFromSocket(data);
       return;
     }
@@ -4877,6 +4914,10 @@ class LiveBroadcastController extends GetxController {
       _celebrateLiveGiftFromSocket(data);
     }
   }
+
+  /// `lucky_win` is the backend alias of `lucky_gift_reward`.
+  bool _isLuckyRewardEventName(String name) =>
+      name.contains('lucky_gift_reward') || name.contains('lucky_win');
 
   /// Winner banner for everyone else in this live or audio/video room.
   ///
@@ -4891,7 +4932,7 @@ class LiveBroadcastController extends GetxController {
     }
     final key = notice.id.isNotEmpty
         ? notice.id
-        : '${notice.winnerId}|${notice.giftName}|${notice.total}|${notice.combo}';
+        : '${notice.winnerId}|${notice.giftName}|${notice.total}|${notice.combo}|${notice.timestamp}';
     if (!_seenLuckyRewardIds.add(key)) return;
     if (_isMyFreshLuckyWin(notice)) return;
 

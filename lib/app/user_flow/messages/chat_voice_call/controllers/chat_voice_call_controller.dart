@@ -997,6 +997,11 @@ class ChatVoiceCallController extends GetxController
       isShowLoader: true,
     );
     if (isEconomyApiSuccess(response)) {
+      final sentBalance = readGiftSendBalance(response);
+      if (sentBalance != null) {
+        diamondsBalance.value = sentBalance;
+        giftWalletDiamonds.value = sentBalance;
+      }
       await loadWalletBalance();
 
       final animationUrl = GiftMediaUtils.animationUrlFromResponse(

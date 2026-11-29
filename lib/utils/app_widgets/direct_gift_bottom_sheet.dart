@@ -141,7 +141,10 @@ class _DirectGiftBottomSheetState extends State<DirectGiftBottomSheet> {
         return;
       }
       final data = response?['data'];
-      if (data is Map &&
+      final sentBalance = readGiftSendBalance(response);
+      if (sentBalance != null) {
+        _coins.value = sentBalance;
+      } else if (data is Map &&
           (data['diamonds'] != null ||
               data['diamond'] != null ||
               data['diamondBalance'] != null)) {

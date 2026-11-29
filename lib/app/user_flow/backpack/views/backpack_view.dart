@@ -661,6 +661,7 @@ class BackpackView extends GetView<BackpackController> {
               return _PurchasedFrameCard(
                 frame: frame,
                 onEquip: () => controller.equipItem(categoryId, frame),
+                onRenew: () => controller.renewFrame(frame),
               );
             },
           );
@@ -700,14 +701,20 @@ class BackpackView extends GetView<BackpackController> {
 }
 
 class _PurchasedFrameCard extends StatelessWidget {
-  const _PurchasedFrameCard({required this.frame, required this.onEquip});
+  const _PurchasedFrameCard({
+    required this.frame,
+    required this.onEquip,
+    required this.onRenew,
+  });
 
   final Map<String, dynamic> frame;
   final VoidCallback onEquip;
+  final VoidCallback onRenew;
 
   @override
   Widget build(BuildContext context) {
-    final isEquipped = frame['isEquipped'] == true;
+    final isExpired = frame['isExpired'] == true;
+    final isEquipped = frame['isEquipped'] == true && !isExpired;
     final isVip = frame['isVip'] == true;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
@@ -744,7 +751,9 @@ class _PurchasedFrameCard extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: isVip
+                color: isExpired
+                    ? const Color(0xFFE8E8E8)
+                    : isVip
                     ? const Color(0xFFFFD700)
                     : isEquipped
                     ? Colors.green
@@ -752,13 +761,17 @@ class _PurchasedFrameCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: AppText(
-                text: isVip
+                text: isExpired
+                    ? 'EXPIRED'
+                    : isVip
                     ? (isEquipped ? 'VIP ACTIVE' : 'VIP')
                     : isEquipped
                     ? 'ACTIVE'
                     : 'OWNED',
                 fontSize: 9,
-                color: isVip
+                color: isExpired
+                    ? kColorHint
+                    : isVip
                     ? kColorText
                     : isEquipped
                     ? kColorWhite
@@ -793,8 +806,10 @@ class _PurchasedFrameCard extends StatelessWidget {
             width: double.infinity,
             height: 34,
             child: appButton(
-              onPressed: onEquip,
-              buttonText: isEquipped
+              onPressed: isExpired ? onRenew : onEquip,
+              buttonText: isExpired
+                  ? 'Renew'
+                  : isEquipped
                   ? 'Unequip'
                   : isVip
                   ? 'Equip Entry'

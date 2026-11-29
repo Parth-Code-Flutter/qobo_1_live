@@ -3,10 +3,12 @@ import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/repo/background/background_repo.dart';
 import 'package:qobo_one_live/repo/frame/frame_repo.dart';
 import 'package:qobo_one_live/repo/user/user_repo.dart';
+import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/api_image_utils.dart';
 import 'package:qobo_one_live/utils/app_dialogs/common_app_dialog.dart';
 import 'package:qobo_one_live/utils/app_widgets/profile_background_media.dart';
+import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
 
 class BackpackController extends GetxController {
   BackpackController({
@@ -258,7 +260,10 @@ class BackpackController extends GetxController {
       final name = frame['name']?.toString() ??
           (entry ? 'Entry Frame' : 'Avatar Frame');
       final category = frame['category']?.toString() ?? '';
-      final isEquipped = item['isEquipped'] == true;
+      final expiresAt = item['expiresAt']?.toString() ?? '';
+      final isExpired = item['isExpired'] == true;
+      // An expired frame is never active, even if a stale row says otherwise.
+      final isEquipped = item['isEquipped'] == true && !isExpired;
       frames.add({
         'id': itemId,
         'frameId': frame['id']?.toString() ?? item['itemId']?.toString() ?? '',
@@ -293,11 +298,14 @@ class BackpackController extends GetxController {
             ) ??
             '',
         'quantity': 1,
-        'description': entry
-            ? 'Entry · ${_frameExpiryLabel(item['expiresAt'])}'
-            : _frameExpiryLabel(item['expiresAt']),
+        'description': isExpired
+            ? _expiredLabel(expiresAt)
+            : entry
+            ? 'Entry · ${_frameExpiryLabel(expiresAt)}'
+            : _frameExpiryLabel(expiresAt),
         'isEquipped': isEquipped,
-        'expiresAt': item['expiresAt']?.toString() ?? '',
+        'isExpired': isExpired,
+        'expiresAt': expiresAt,
       });
     }
     return frames;
@@ -469,13 +477,21 @@ class BackpackController extends GetxController {
 
     // Avatar slot only. An equipped entry frame stays on its own slot.
     final shouldEquip = equippedFrame.value != itemId;
+    if (shouldEquip && item['isExpired'] == true) {
+      _showFrameExpiredToast();
+      return;
+    }
     final response = await _frameRepo.equipFrame(
       backpackItemId: itemId,
       equip: shouldEquip,
       isShowLoader: true,
     );
     if (!_isSuccess(response)) {
-      _showBackpackDialog('Could not update this frame.');
+      await _onFrameEquipFailed(
+        response,
+        fallback: 'Could not update this frame.',
+        refresh: _fetchAvatarFrames,
+      );
       return;
     }
 
@@ -495,13 +511,21 @@ class BackpackController extends GetxController {
     if (itemId.isEmpty) return;
 
     final shouldEquip = equippedEffect.value != itemId;
+    if (shouldEquip && item['isExpired'] == true) {
+      _showFrameExpiredToast();
+      return;
+    }
     final response = await _frameRepo.equipFrame(
       backpackItemId: itemId,
       equip: shouldEquip,
       isShowLoader: true,
     );
     if (!_isSuccess(response)) {
-      _showBackpackDialog('Could not update this entry frame.');
+      await _onFrameEquipFailed(
+        response,
+        fallback: 'Could not update this entry frame.',
+        refresh: _fetchEntryFrames,
+      );
       return;
     }
 
@@ -510,6 +534,35 @@ class BackpackController extends GetxController {
     _showBackpackDialog(
       shouldEquip ? 'Equipped $name successfully!' : 'Unequipped $name',
     );
+  }
+
+  /// Opens the shop on the tab that sells this frame so the user can buy it again.
+  Future<void> renewFrame(Map<String, dynamic> item) async {
+    final isEntry = item['frameKind'] == 'entry';
+    await Get.toNamed(Routes.MALL, arguments: {'tab': isEntry ? 2 : 1});
+    await fetchBackpack();
+  }
+
+  /// `POST /api/frame/equip` rejects equipping an expired frame. The row is
+  /// stale, so tell the user and reload the list instead of a generic error.
+  Future<void> _onFrameEquipFailed(
+    Map<String, dynamic>? response, {
+    required String fallback,
+    required Future<void> Function() refresh,
+  }) async {
+    final message = response?['message']?.toString().toLowerCase() ?? '';
+    if (!message.contains('expired')) {
+      _showBackpackDialog(fallback);
+      return;
+    }
+    _showFrameExpiredToast();
+    await refresh();
+  }
+
+  void _showFrameExpiredToast() {
+    final context = Get.overlayContext ?? Get.context;
+    if (context == null) return;
+    AppToast.showError(context, 'This frame has expired', title: 'Backpack');
   }
 
   Future<void> _equipProfileBackground({
@@ -586,6 +639,13 @@ class BackpackController extends GetxController {
     return _itemExpiryLabel(
       value,
     ).replaceFirst('Purchased item', 'Purchased frame');
+  }
+
+  String _expiredLabel(String expiresAt) {
+    final label = _itemExpiryLabel(expiresAt);
+    return label.startsWith('Expires')
+        ? label.replaceFirst('Expires', 'Expired')
+        : 'Expired';
   }
 
   String _itemExpiryLabel(dynamic value) {

@@ -240,6 +240,7 @@ class UserRealtimeSocketService extends GetxController {
         'room.lucky_gift_reward',
         (raw) => _onLiveStreamNamed('room.lucky_gift_reward', raw),
       );
+      socket.on('lucky_win', (raw) => _onLiveStreamNamed('lucky_win', raw));
       socket.on('room_emoji', (raw) => _onEmojiNamed('room_emoji', raw));
       socket.on(
         'room_emoji_sent',
@@ -540,6 +541,7 @@ class UserRealtimeSocketService extends GetxController {
       socket.off('live_stream.lucky_gift_reward');
       socket.off('lucky_gift_reward');
       socket.off('room.lucky_gift_reward');
+      socket.off('lucky_win');
       socket.off('room_emoji');
       socket.off('room_emoji_sent');
       socket.off('live_emoji_sent');

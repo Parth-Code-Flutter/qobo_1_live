@@ -52,6 +52,11 @@ class MallController extends GetxController {
   void onInit() {
     super.onInit();
     selectedPreviewItem.value = storeItems[1]?[0];
+    final args = Get.arguments;
+    final initialTab = args is Map ? args['tab'] : null;
+    if (initialTab is int && tabs.any((tab) => tab['id'] == initialTab)) {
+      selectedTab.value = initialTab;
+    }
     fetchMall();
   }
 
@@ -331,6 +336,8 @@ class MallController extends GetxController {
       if (frameId.isEmpty) continue;
 
       final purchased = purchasedByFrameId[frameId];
+      // An expired copy is not owned: the shop must offer a fresh purchase.
+      final isExpired = purchased?['isExpired'] == true;
       final durationDays = _toInt(item['durationDays'] ?? item['duration_days']);
       final category = item['category']?.toString() ?? (entry ? 'VIP' : 'Premium');
       final svgaUrl = ApiImageUtils.normalize(
@@ -359,8 +366,9 @@ class MallController extends GetxController {
         'description': entry
             ? 'VIP arrival animation when you join a room.'
             : 'Profile border for your avatar, seats, and chats.',
-        'isOwned': purchased != null,
-        'isEquipped': purchased?['isEquipped'] == true,
+        'isOwned': purchased != null && !isExpired,
+        'isExpired': isExpired,
+        'isEquipped': purchased?['isEquipped'] == true && !isExpired,
         'backpackItemId': purchased?['id']?.toString(),
         'expiresAt': purchased?['expiresAt']?.toString(),
         'catalog': 'frame',
@@ -792,7 +800,12 @@ class MallController extends GetxController {
           item['itemId']?.toString() ??
           (frameDetails is Map ? frameDetails['id']?.toString() : null);
       if (frameId != null && frameId.isNotEmpty) {
-        result[frameId] = item;
+        // Keep a live copy over an expired one when both exist.
+        final existing = result[frameId];
+        if (existing == null ||
+            (existing['isExpired'] == true && item['isExpired'] != true)) {
+          result[frameId] = item;
+        }
       }
     }
     return result;
