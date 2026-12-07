@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/live_room/widgets/audio_room_grid_view.dart';
-import 'package:qobo_one_live/app/user_flow/live_room/widgets/compact_live_room_tile.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/utils/live_room_profile_utils.dart';
 import 'package:qobo_one_live/app/user_flow/live_room/widgets/video_room_list_view.dart';
 import 'package:qobo_one_live/constants/app_light_theme.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
@@ -10,6 +10,9 @@ import 'package:qobo_one_live/utils/api_image_utils.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
 import 'package:qobo_one_live/utils/app_widgets/common_app_bar_widget.dart';
 import 'package:qobo_one_live/utils/app_widgets/dating_empty_hero.dart';
+import 'package:qobo_one_live/utils/app_widgets/listing_photo_card.dart';
+import 'package:qobo_one_live/utils/app_widgets/live_session_badge.dart';
+import 'package:qobo_one_live/utils/user_role.dart';
 import 'package:qobo_one_live/utils/app_widgets/safe_network_avatar.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
@@ -123,7 +126,7 @@ class CallView extends GetView<CallController> {
       final loading = controller.isRoomsLoading.value;
       final tab = controller.hubTab.value;
 
-      // Live → same 3-col CompactLiveRoomTile grid as bottom-nav Live hub.
+      // Live → same photo cards as the Live tab, a little smaller than Discover.
       if (tab == 0) {
         return _liveHubListing(rooms: rooms, loading: loading);
       }
@@ -199,20 +202,34 @@ class CallView extends GetView<CallController> {
               clipBehavior: Clip.none,
               itemCount: rooms.length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 9,
-                crossAxisSpacing: 9,
-                childAspectRatio: 0.88,
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: ListingPhotoCard.aspectRatio,
               ),
               itemBuilder: (context, index) {
                 final room = rooms[index];
                 final name = _liveDisplayName(room);
-                return CompactLiveRoomTile(
-                  displayName: name,
-                  imageUrl: _liveHostAvatarUrl(room),
+                final photos = listingProfilePhotoUrls(room);
+                final photo = photos.isEmpty
+                    ? _liveHostAvatarUrl(room)
+                    : photos.first;
+                final source = room['roomData'] is Map
+                    ? Map<String, dynamic>.from(room['roomData'] as Map)
+                    : room;
+                return ListingPhotoCard(
+                  name: name,
+                  imageUrl: photo,
+                  photoUrls: photos,
+                  avatarUrl: photo,
                   frameUrl: _liveHostFrameUrl(room),
                   frameSeed: name,
-                  viewerLabel: room['points']?.toString(),
+                  country: _liveCountry(source),
+                  role: listingHostRole(source),
+                  statLabel: ListingPhotoCard.viewerStat(
+                    room['points']?.toString(),
+                  ),
+                  badge: LiveSessionBadge.live(compact: true),
                   onTap: () => controller.joinRoom(room),
                 );
               },
@@ -256,6 +273,14 @@ class CallView extends GetView<CallController> {
         nested['coverImage'],
       ]),
     );
+  }
+
+  String? _liveCountry(Map<String, dynamic> room) {
+    for (final key in const ['countryName', 'country', 'countryCode']) {
+      final text = room[key]?.toString().trim();
+      if (text != null && text.isNotEmpty && text != 'null') return text;
+    }
+    return null;
   }
 
   String? _liveHostFrameUrl(Map<String, dynamic> room) {

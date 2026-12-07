@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:qobo_one_live/constants/app_light_theme.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/constants/image_constants.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/utils/live_room_profile_utils.dart';
 import 'package:qobo_one_live/repo/frame/frame_urls.dart';
 import 'package:qobo_one_live/utils/api_image_utils.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
-import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
+import 'package:qobo_one_live/utils/app_widgets/listing_photo_card.dart';
 import 'package:qobo_one_live/utils/app_widgets/live_session_badge.dart';
-import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
 import 'package:qobo_one_live/utils/app_widgets/rooms_empty_state.dart';
 import 'package:qobo_one_live/utils/user_role.dart';
 import 'package:qobo_one_live/utils/app_widgets/dating_empty_hero.dart';
@@ -51,12 +51,6 @@ class VideoRoomListView extends StatefulWidget {
   final bool showCreatePanel;
 
   static const String roomLabel = 'Video Room';
-
-  static const _previewGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [AppLightUi.violet, AppLightUi.pink],
-  );
 
   @override
   State<VideoRoomListView> createState() => _VideoRoomListViewState();
@@ -130,16 +124,34 @@ class _VideoRoomListViewState extends State<VideoRoomListView> {
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.78,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: ListingPhotoCard.aspectRatio,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
                     final data = tiles[index];
-                    return _VideoRoomCard(
-                      data: data,
-                      onJoin: widget.onJoinLive == null
+                    final country = data.countryLabel ?? '';
+                    final photos = listingProfilePhotoUrls(data.room);
+                    final profile = photos.isEmpty ? data.avatar : photos.first;
+                    return ListingPhotoCard(
+                      name: data.hostName,
+                      imageUrl: profile,
+                      photoUrls: photos,
+                      avatarUrl: profile,
+                      frameUrl: data.frameUrl,
+                      frameSeed: data.room['id']?.toString() ?? data.hostName,
+                      subtitle: data.title == data.hostName ? null : data.title,
+                      country: country.isEmpty ? null : country,
+                      role: listingHostRole(data.room),
+                      statLabel: ListingPhotoCard.viewerStat(
+                        data.viewerCountShort,
+                      ),
+                      badge: const LiveSessionBadge(
+                        kind: LiveSessionKind.video,
+                        compact: true,
+                      ),
+                      onTap: widget.onJoinLive == null
                           ? null
                           : () => widget.onJoinLive!(data.room),
                     );
@@ -239,7 +251,7 @@ class _VideoRoomListViewState extends State<VideoRoomListView> {
       avatar: avatar,
       frameUrl: frameUrl,
       countryFlag: country?.emoji,
-      countryLabel: country?.label,
+      countryLabel: countryRaw,
       room: room,
     );
   }
@@ -357,265 +369,6 @@ class _VideoRoomsEmptyState extends StatelessWidget {
       accentColors: const [Color(0xFFFF5C9A), Color(0xFFB14DFF)],
       ctaLabel: onCreate == null ? null : 'Start video room',
       onCta: onCreate,
-    );
-  }
-}
-
-/// Cover-first party-room card (Bigo-style hierarchy).
-class _VideoRoomCard extends StatelessWidget {
-  const _VideoRoomCard({required this.data, this.onJoin});
-
-  final _VideoRoomTileData data;
-  final VoidCallback? onJoin;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onJoin,
-        borderRadius: BorderRadius.circular(18),
-        child: Ink(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: AppLightUi.card,
-            border: Border.all(color: AppLightUi.border),
-            boxShadow: AppLightUi.cardShadow,
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                _CoverImage(path: data.image),
-                // Soft bottom scrim only — keeps the cover readable.
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0x14000000),
-                        Color(0x00000000),
-                        Color(0x99000000),
-                        Color(0xE6080612),
-                      ],
-                      stops: [0, 0.35, 0.68, 1],
-                    ),
-                  ),
-                ),
-                // LIVE — top left, compact. Country flag sits beside it.
-                Positioned(
-                  left: 6,
-                  top: 6,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      LiveSessionBadge.live(compact: true),
-                      if (data.countryFlag != null) ...[
-                        const SizedBox(width: 6),
-                        _CountryFlagChip(
-                          flag: data.countryFlag!,
-                          label: data.countryLabel ?? '',
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                // Viewers — top right, glass pill (people icon, not eye).
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: _ViewerCount(count: data.viewerCountShort),
-                ),
-                // Host + title — bottom only (no overlapping mid chips).
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 10,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      _HostFrame(
-                        name: data.hostName,
-                        avatar: data.avatar,
-                        frameUrl: data.frameUrl,
-                      ),
-                      Spacing.h8,
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SemiBoldText(
-                              text: data.title,
-                              fontSize: TextStyles.k12FontSize,
-                              color: kColorWhite,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Spacing.v2,
-                            RoleBadgeLine(
-                              label: AppText(
-                                text: data.hostName,
-                                fontSize: TextStyles.k10FontSize,
-                                color: kColorWhite.withValues(alpha: 0.72),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              badge: RoleBadge(
-                                role: listingHostRole(data.room),
-                                compact: true,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CountryFlagChip extends StatelessWidget {
-  const _CountryFlagChip({required this.flag, required this.label});
-
-  final String flag;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: kColorWhite.withValues(alpha: 0.10)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(flag, style: const TextStyle(fontSize: 12, height: 1)),
-          if (label.isNotEmpty) ...[
-            const SizedBox(width: 4),
-            SemiBoldText(
-              text: label,
-              fontSize: TextStyles.k10FontSize,
-              color: kColorWhite.withValues(alpha: 0.92),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// Clean viewer count — soft glass + people icon (replaces messy eye pill).
-class _ViewerCount extends StatelessWidget {
-  const _ViewerCount({required this.count});
-
-  final String count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: kColorWhite.withValues(alpha: 0.10)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.people_alt_rounded,
-            size: 12,
-            color: kColorWhite.withValues(alpha: 0.90),
-          ),
-          const SizedBox(width: 4),
-          SemiBoldText(
-            text: count,
-            fontSize: TextStyles.k10FontSize,
-            color: kColorWhite,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Compact framed host avatar for the card footer.
-class _HostFrame extends StatelessWidget {
-  const _HostFrame({
-    required this.name,
-    required this.avatar,
-    this.frameUrl,
-  });
-
-  final String name;
-  final String avatar;
-  final String? frameUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    // Keep framed host readable on cover cards (~70dp painted frame).
-    return Container(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: AppLightUi.pink.withValues(alpha: 0.35),
-            blurRadius: 14,
-            spreadRadius: 1,
-          ),
-        ],
-      ),
-      child: FramedUserAvatar(
-        name: name,
-        imageUrl: avatar,
-        frameUrl: frameUrl,
-        frameSeed: (frameUrl == null || frameUrl!.isEmpty) ? name : null,
-        size: 52,
-        fontSize: TextStyles.k12FontSize,
-      ),
-    );
-  }
-}
-
-class _CoverImage extends StatelessWidget {
-  const _CoverImage({required this.path});
-
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    if (path.startsWith('http')) {
-      return Image.network(
-        path,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _fallback(),
-      );
-    }
-    return Image.asset(
-      path,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => _fallback(),
-    );
-  }
-
-  Widget _fallback() {
-    return const DecoratedBox(
-      decoration: BoxDecoration(gradient: VideoRoomListView._previewGradient),
-      child: Center(
-        child: Icon(Icons.videocam_rounded, color: kColorWhite, size: 28),
-      ),
     );
   }
 }

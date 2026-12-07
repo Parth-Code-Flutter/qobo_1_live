@@ -94,6 +94,91 @@ String? resolveHostAvatarUrl({
   return resolveUserAvatarUrl(ApiImageUtils.normalize(raw));
 }
 
+/// Profile photos for a listing card, best first. Skips placeholders and
+/// bundled stock images so the card can show the host's real picture.
+List<String> listingProfilePhotoUrls(Map<String, dynamic> room) {
+  final maps = <Map<String, dynamic>>[];
+  void add(dynamic value) {
+    if (value is! Map || maps.length >= 12) return;
+    maps.add(Map<String, dynamic>.from(value));
+  }
+
+  add(room);
+  for (var i = 0; i < maps.length; i++) {
+    final map = maps[i];
+    add(map['roomData']);
+    add(map['room']);
+    add(map['host']);
+    add(map['owner']);
+    add(map['user']);
+    add(map['hostUser']);
+    add(map['host_user']);
+    add(map['createdBy']);
+    add(map['createdByUser']);
+    add(map['profile']);
+    final host = map['host'];
+    if (host is Map) {
+      add(host['user']);
+      add(host['profile']);
+    }
+  }
+
+  const keys = [
+    'displayPicture',
+    'display_picture',
+    'hostDisplayPicture',
+    'host_display_picture',
+    'hostAvatar',
+    'host_avatar',
+    'avatar',
+    'avatarUrl',
+    'avatar_url',
+    'profileImage',
+    'profile_image',
+    'profilePicture',
+    'profile_picture',
+    'photo',
+    'photoUrl',
+    'photo_url',
+    'image',
+    'coverImage',
+    'cover_image',
+    'thumbnail',
+    'poster',
+  ];
+
+  final urls = <String>[];
+  for (final map in maps) {
+    for (final key in keys) {
+      final resolved = resolveUserAvatarUrl(
+        ApiImageUtils.normalize(_photoText(map[key])),
+      );
+      if (resolved == null || resolved.startsWith('assets/')) continue;
+      if (!urls.contains(resolved)) urls.add(resolved);
+    }
+  }
+  return urls;
+}
+
+String? _photoText(dynamic value) {
+  if (value is Map) {
+    for (final key in const [
+      'url',
+      'image',
+      'imageUrl',
+      'displayPicture',
+      'display_picture',
+    ]) {
+      final text = value[key]?.toString().trim();
+      if (text != null && text.isNotEmpty && text != 'null') return text;
+    }
+    return null;
+  }
+  final text = value?.toString().trim();
+  if (text == null || text.isEmpty || text == 'null') return null;
+  return text;
+}
+
 String? resolveHostAvatarFrameUrl({
   required bool isHost,
   required String? sessionFrameUrl,

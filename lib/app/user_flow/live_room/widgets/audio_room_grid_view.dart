@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:qobo_one_live/constants/app_light_theme.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/constants/image_constants.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/utils/live_room_profile_utils.dart';
 import 'package:qobo_one_live/repo/frame/frame_urls.dart';
 import 'package:qobo_one_live/utils/api_image_utils.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
-import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
-import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
+import 'package:qobo_one_live/utils/app_widgets/listing_photo_card.dart';
+import 'package:qobo_one_live/utils/app_widgets/live_session_badge.dart';
 import 'package:qobo_one_live/utils/app_widgets/rooms_empty_state.dart';
 import 'package:qobo_one_live/utils/user_role.dart';
 import 'package:qobo_one_live/utils/app_widgets/dating_empty_hero.dart';
@@ -79,11 +80,10 @@ class AudioRoomGridView extends StatelessWidget {
               clipBehavior: Clip.none,
               itemCount: tiles.length + (showCreatePanel ? 1 : 0),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 20,
-                crossAxisSpacing: 10,
-                // Room for full FramedUserAvatar ring + title + host.
-                childAspectRatio: 0.62,
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: ListingPhotoCard.aspectRatio,
               ),
               itemBuilder: (context, index) {
                 if (showCreatePanel && index == tiles.length) {
@@ -163,121 +163,42 @@ class _AudioRoomGridTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final roomTitle = data.title.isNotEmpty ? data.title : 'Audio Room';
     final hostName = data.hostName.isNotEmpty ? data.hostName : 'Host';
+    final country = _countryOf(data.room);
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Title + host + gap — keep avatar/frame as the hero.
-          const textBlock = 48.0;
-          final available =
-              (constraints.maxHeight - textBlock).clamp(72.0, 120.0);
-          // FramedUserAvatar paints at size * 1.34; leave a little breathing room.
-          final avatarSize = ((available - 6) / 1.34).clamp(54.0, 78.0);
-          final frameBox = avatarSize * 1.34;
-
-          return Column(
-            mainAxisAlignment: MainAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: constraints.maxWidth,
-                height: available,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.center,
-                  children: [
-                    // Soft glow behind the frame so it reads clearly on lavender.
-                    Container(
-                      width: frameBox * 0.92,
-                      height: frameBox * 0.92,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppLightUi.pink.withValues(alpha: 0.22),
-                            blurRadius: 16,
-                            spreadRadius: 1,
-                          ),
-                          BoxShadow(
-                            color: AppLightUi.violet.withValues(alpha: 0.16),
-                            blurRadius: 12,
-                          ),
-                        ],
-                      ),
-                    ),
-                    FramedUserAvatar(
-                      name: hostName,
-                      imageUrl: data.avatar,
-                      frameUrl: data.frameUrl,
-                      frameSeed: data.frameUrl?.isNotEmpty == true
-                          ? null
-                          : (data.room['id']?.toString() ?? hostName),
-                      size: avatarSize,
-                      fontSize: TextStyles.k14FontSize,
-                    ),
-                    Positioned(
-                      right: (constraints.maxWidth - frameBox) / 2 - 2,
-                      bottom: (available - frameBox) / 2 - 2,
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [AppLightUi.violet, AppLightUi.pink],
-                          ),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: AppLightUi.card,
-                            width: 2,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppLightUi.pink.withValues(alpha: 0.28),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.mic_rounded,
-                          color: kColorWhite,
-                          size: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Spacing.v4,
-              SemiBoldText(
-                text: roomTitle,
-                fontSize: TextStyles.k12FontSize,
-                color: AppLightUi.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                align: TextAlign.center,
-              ),
-              RoleBadgeLine(
-                centered: true,
-                label: AppText(
-                  text: hostName,
-                  fontSize: TextStyles.k10FontSize,
-                  color: AppLightUi.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  align: TextAlign.center,
-                ),
-                badge: RoleBadge(
-                  role: listingHostRole(data.room),
-                  compact: true,
-                ),
-              ),
-            ],
-          );
-        },
+    final photos = listingProfilePhotoUrls(data.room);
+    return ListingPhotoCard(
+      name: hostName,
+      imageUrl: photos.isEmpty ? data.avatar : photos.first,
+      photoUrls: photos,
+      avatarUrl: photos.isEmpty ? data.avatar : photos.first,
+      frameUrl: data.frameUrl,
+      frameSeed: data.room['id']?.toString() ?? hostName,
+      subtitle: roomTitle == hostName ? data.category : roomTitle,
+      country: country,
+      role: listingHostRole(data.room),
+      statLabel: ListingPhotoCard.viewerStat(data.listenerCount),
+      badge: const LiveSessionBadge(
+        kind: LiveSessionKind.audio,
+        compact: true,
       ),
+      onTap: onTap,
     );
+  }
+
+  String? _countryOf(Map<String, dynamic> room) {
+    final host = room['host'];
+    final hostMap = host is Map ? host : const <String, dynamic>{};
+    for (final value in [
+      room['countryName'],
+      room['country'],
+      room['countryCode'],
+      hostMap['country'],
+      hostMap['countryCode'],
+    ]) {
+      final text = value?.toString().trim();
+      if (text != null && text.isNotEmpty && text != 'null') return text;
+    }
+    return null;
   }
 }
 

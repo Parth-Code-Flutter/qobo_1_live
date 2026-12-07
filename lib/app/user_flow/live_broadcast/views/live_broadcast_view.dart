@@ -2147,18 +2147,23 @@ class _StableZegoExpressLiveStreamingState
 
     var lastError = 0;
     final triedModes = <String>[];
+    // Stay in single-room mode. This Zego project does not have multi-room
+    // enabled, and trying it first returns 1002036, which opens the
+    // "Unable to join live" dialog before the host is actually live.
     for (final useTokenMode in attempts) {
       final mode = useTokenMode ? 'token' : 'appSign';
       triedModes.add(mode);
       final result = await _loginRoomOnce(
         roomId: roomId,
         useTokenMode: useTokenMode,
+        multiRoom: false,
       );
       if (result == 0) {
         debugPrint(
           'Zego live login succeeded: mode=$mode room=$roomId '
           'user=${widget.userId} stream=${widget.isHost ? widget.publishStreamId : widget.playStreamId}',
         );
+        _controller.clearConnectionIssue();
         return 0;
       }
 
@@ -2186,6 +2191,7 @@ class _StableZegoExpressLiveStreamingState
   Future<int> _loginRoomOnce({
     required String roomId,
     required bool useTokenMode,
+    required bool multiRoom,
   }) async {
     final appSign = widget.appSign.trim();
     final token = widget.token.trim();
@@ -2194,13 +2200,15 @@ class _StableZegoExpressLiveStreamingState
     } catch (_) {}
     _controller.liveExpressMultiRoom = false;
 
-    // Multi-room must be set before the engine starts. PK then joins the
-    // other host's room without logging out of this live.
+    // Room mode must be set before the engine starts. Multi-room is only
+    // kept when this Zego project allows it; otherwise live stays single-room.
     try {
       await express.ZegoExpressEngine.setRoomMode(
-        express.ZegoRoomMode.MultiRoom,
+        multiRoom
+            ? express.ZegoRoomMode.MultiRoom
+            : express.ZegoRoomMode.SingleRoom,
       );
-      _controller.liveExpressMultiRoom = true;
+      _controller.liveExpressMultiRoom = multiRoom;
     } catch (_) {}
 
     final profile = express.ZegoEngineProfile(
@@ -2315,6 +2323,13 @@ class _StableZegoExpressLiveStreamingState
     express.ZegoExpressEngine.onRoomStateUpdate =
         (roomID, state, errorCode, extendedData) {
           if (roomID != widget.liveId) return;
+          // 1002036 means multi-room is not enabled on this project. Do not
+          // treat that, or any error during the first login, as a failed live.
+          if (errorCode == 1002036) return;
+          if (_starting &&
+              (errorCode != 0 || state == express.ZegoRoomState.Disconnected)) {
+            return;
+          }
           if (errorCode != 0 || state == express.ZegoRoomState.Disconnected) {
             _controller.onExpressLiveRoomDisconnected(
               'Live room connection failed ($errorCode). Reconnecting…',
