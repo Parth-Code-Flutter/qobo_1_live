@@ -753,6 +753,9 @@ class LiveBroadcastController extends GetxController {
   }
 
   Future<void> restoreLiveExpressCanvas() async {
+    // PK panes own the Express canvas until the battle ends. Restoring early
+    // paints both hosts back onto the hidden full-screen view.
+    if (isInRoomPkActive) return;
     final restore = _reattachLiveExpressCanvas;
     if (restore == null) return;
     try {
@@ -760,51 +763,59 @@ class LiveBroadcastController extends GetxController {
     } catch (_) {}
   }
 
-  String? _pkBridgeRoomId;
+  final Set<String> _pkExtraRooms = <String>{};
 
-  /// Joins the PK bridge room without leaving the live room, so the opponent
-  /// stream can be played beside the local camera.
-  Future<void> ensurePkBridgeRoomJoined() async {
-    if (!isLiveStreamingSession) return;
+  /// True only after this live engine was created in multi-room mode.
+  /// A second [loginRoom] in single-room mode leaves the live room and
+  /// stops both PK cameras.
+  bool liveExpressMultiRoom = false;
+
+  /// Joins [roomId] beside the current live room so the other host's stream
+  /// can play. No-op unless this engine was created in multi-room mode.
+  Future<void> ensurePkExpressRoomJoined(String roomId) async {
+    if (!liveExpressMultiRoom || !isLiveStreamingSession) return;
+    final target = roomId.trim();
+    final currentRoom = liveZegoRoomId.trim();
+    if (target.isEmpty || target == currentRoom) return;
+    if (_pkExtraRooms.contains(target)) return;
     if (!Get.isRegistered<PkV1Controller>()) return;
     final bridge = Get.find<PkV1Controller>().rtcBridge.value;
     if (bridge == null) return;
-    final bridgeRoom = bridge.audienceSubscription.bridgeRoomId.trim();
-    final currentRoom = liveZegoRoomId.trim();
-    if (bridgeRoom.isEmpty || bridgeRoom == currentRoom) return;
-    if (_pkBridgeRoomId == bridgeRoom) return;
 
-    final inRoomA = currentRoom.isNotEmpty && currentRoom == bridge.hostA.roomId;
-    final token = (inRoomA
-            ? bridge.audienceSubscription.tokenA
-            : bridge.audienceSubscription.tokenB)
-        .trim();
     final userId = liveZegoUserId.trim().isNotEmpty
         ? liveZegoUserId.trim()
         : _currentUserId();
     if (userId.isEmpty) return;
 
+    final inRoomA =
+        currentRoom.isNotEmpty && currentRoom == bridge.hostA.roomId.trim();
+    final token = (inRoomA
+            ? bridge.audienceSubscription.tokenA
+            : bridge.audienceSubscription.tokenB)
+        .trim();
     try {
       final config = ZegoRoomConfig.defaultConfig()..isUserStatusNotify = true;
-      if (token.isNotEmpty) config.token = token;
+      if (liveZegoUseTokenMode && token.isNotEmpty) config.token = token;
       final result = await ZegoExpressEngine.instance.loginRoom(
-        bridgeRoom,
+        target,
         ZegoUser(userId, userId),
         config: config,
       );
       if (result.errorCode == 0) {
-        _pkBridgeRoomId = bridgeRoom;
+        _pkExtraRooms.add(target);
       }
     } catch (_) {}
   }
 
   Future<void> leavePkBridgeRoom() async {
-    final room = _pkBridgeRoomId;
-    if (room == null || room.isEmpty) return;
-    _pkBridgeRoomId = null;
-    try {
-      await ZegoExpressEngine.instance.logoutRoom(room);
-    } catch (_) {}
+    final rooms = List<String>.from(_pkExtraRooms);
+    _pkExtraRooms.clear();
+    for (final room in rooms) {
+      if (room.isEmpty || room == liveZegoRoomId.trim()) continue;
+      try {
+        await ZegoExpressEngine.instance.logoutRoom(room);
+      } catch (_) {}
+    }
   }
 
   bool _pkIdsMatch(String a, String b) {
@@ -826,45 +837,72 @@ class LiveBroadcastController extends GetxController {
 
   /// Stream id to play for a PK host who is not the local publisher.
   ///
-  /// Live streaming does not put the opponent in the local ZegoUIKit room, so
-  /// the pane has to play the bridge stream (or this room's host stream).
+  /// Prefer the relay already inside the room we are in. The other host's
+  /// original stream is only used after a multi-room login.
   String pkExpressStreamIdForHost(String hostUserId) {
-    if (Get.isRegistered<PkV1Controller>()) {
-      final bridge = Get.find<PkV1Controller>().rtcBridge.value;
-      if (bridge != null) {
-        final hostAStream = bridge.hostA.streamId.trim();
-        final hostBStream = bridge.hostB.streamId.trim();
-        if (_pkIdsMatch(hostUserId, bridge.hostA.hostId) &&
-            hostAStream.isNotEmpty) {
-          return hostAStream;
-        }
-        if (_pkIdsMatch(hostUserId, bridge.hostB.hostId) &&
-            hostBStream.isNotEmpty) {
-          return hostBStream;
-        }
-        final room = liveZegoRoomId.trim();
-        final sub = bridge.audienceSubscription;
-        final roomAPlay = sub.roomAStreamToPlay.trim();
-        final roomBPlay = sub.roomBStreamToPlay.trim();
-        if (room.isNotEmpty &&
-            room == bridge.hostA.roomId &&
-            !_pkIdsMatch(hostUserId, bridge.hostA.hostId) &&
-            roomAPlay.isNotEmpty) {
-          return roomAPlay;
-        }
-        if (room.isNotEmpty &&
-            room == bridge.hostB.roomId &&
-            !_pkIdsMatch(hostUserId, bridge.hostB.hostId) &&
-            roomBPlay.isNotEmpty) {
-          return roomBPlay;
-        }
-      }
+    if (pkPaneIsLocalPublisher(hostUserId)) return '';
+    if (!Get.isRegistered<PkV1Controller>()) {
+      return _pkIdsMatch(hostUserId, _resolvedHostId())
+          ? livePlayStreamId.trim()
+          : '';
     }
-    if (!pkPaneIsLocalPublisher(hostUserId) &&
-        _pkIdsMatch(hostUserId, _resolvedHostId())) {
-      return livePlayStreamId.trim();
+    final bridge = Get.find<PkV1Controller>().rtcBridge.value;
+    if (bridge == null) {
+      return _pkIdsMatch(hostUserId, _resolvedHostId())
+          ? livePlayStreamId.trim()
+          : '';
     }
+    final room = liveZegoRoomId.trim();
+    final sub = bridge.audienceSubscription;
+    final isA = _pkIdsMatch(hostUserId, bridge.hostA.hostId);
+    final isB = _pkIdsMatch(hostUserId, bridge.hostB.hostId);
+    final inA = room.isNotEmpty && room == bridge.hostA.roomId.trim();
+    final inB = room.isNotEmpty && room == bridge.hostB.roomId.trim();
+    final relayA = sub.roomAStreamToPlay.trim();
+    final relayB = sub.roomBStreamToPlay.trim();
+    final streamA = bridge.hostA.streamId.trim();
+    final streamB = bridge.hostB.streamId.trim();
+
+    if (inA && isB && relayA.isNotEmpty) return relayA;
+    if (inB && isA && relayB.isNotEmpty) return relayB;
+    if (isA && inA && streamA.isNotEmpty) return streamA;
+    if (isB && inB && streamB.isNotEmpty) return streamB;
+    if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
+      final local = livePlayStreamId.trim();
+      if (local.isNotEmpty) return local;
+    }
+    if (isA && streamA.isNotEmpty) return streamA;
+    if (isB && streamB.isNotEmpty) return streamB;
+    if (inA && relayA.isNotEmpty) return relayA;
+    if (inB && relayB.isNotEmpty) return relayB;
     return '';
+  }
+
+  /// Room that [streamId] must be played from during PK.
+  String pkExpressRoomIdForStream(String streamId) {
+    final id = streamId.trim();
+    final current = liveZegoRoomId.trim();
+    if (id.isEmpty || !Get.isRegistered<PkV1Controller>()) return current;
+    final bridge = Get.find<PkV1Controller>().rtcBridge.value;
+    if (bridge == null) return current;
+    final relayA = bridge.audienceSubscription.roomAStreamToPlay.trim();
+    final relayB = bridge.audienceSubscription.roomBStreamToPlay.trim();
+    final bridgeRoom = bridge.audienceSubscription.bridgeRoomId.trim();
+    if ((id == relayA || id == relayB) && bridgeRoom.isNotEmpty) {
+      final inA = current.isNotEmpty && current == bridge.hostA.roomId.trim();
+      final inB = current.isNotEmpty && current == bridge.hostB.roomId.trim();
+      if ((id == relayA && inA) || (id == relayB && inB)) return current;
+      return bridgeRoom;
+    }
+    if (id == bridge.hostA.streamId.trim() &&
+        bridge.hostA.roomId.trim().isNotEmpty) {
+      return bridge.hostA.roomId.trim();
+    }
+    if (id == bridge.hostB.streamId.trim() &&
+        bridge.hostB.roomId.trim().isNotEmpty) {
+      return bridge.hostB.roomId.trim();
+    }
+    return current;
   }
 
   /// Ensures host media is ready when PK battle starts.

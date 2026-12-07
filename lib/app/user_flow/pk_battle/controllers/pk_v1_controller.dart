@@ -1167,13 +1167,14 @@ class PkV1Controller extends GetxController {
     if (s == null) return true;
     if (s.currentUserSide == PkBattleSide.a) return true;
     if (s.currentUserSide == PkBattleSide.b) return false;
-    return s.sideA.hostId == selfUserId;
+    return _idsMatch(s.sideA.hostId, selfUserId);
   }
 
   bool get isSelfHost {
     final s = session.value;
     if (s == null) return false;
-    return s.sideA.hostId == selfUserId || s.sideB.hostId == selfUserId;
+    return _idsMatch(s.sideA.hostId, selfUserId) ||
+        _idsMatch(s.sideB.hostId, selfUserId);
   }
 
   // ========================================================================

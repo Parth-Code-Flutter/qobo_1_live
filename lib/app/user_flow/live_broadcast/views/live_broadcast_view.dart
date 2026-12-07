@@ -73,6 +73,7 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
                       opacity: (pkActive && !pip) ? 0 : 1,
                       child: _buildMainVideoBackground(
                         cameraEnabled: cameraEnabled,
+                        yieldCanvasToPk: pkActive && !pip,
                       ),
                     ),
                   ),
@@ -335,7 +336,10 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
     return const SizedBox.shrink();
   }
 
-  Widget _buildMainVideoBackground({required bool cameraEnabled}) {
+  Widget _buildMainVideoBackground({
+    required bool cameraEnabled,
+    bool yieldCanvasToPk = false,
+  }) {
     final userSession = Get.find<UserSessionController>();
     final fallbackUserId = userSession.userId.isNotEmpty
         ? userSession.userId
@@ -384,6 +388,7 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
               useTokenMode: useTokenMode,
               isHost: controller.isHost.value,
               cameraEnabled: cameraEnabled,
+              yieldCanvasToPk: yieldCanvasToPk,
               publishStreamId: publishStreamId,
               playStreamId: playStreamId,
               hostName: controller.hostName.value,
@@ -1967,6 +1972,7 @@ class _StableZegoExpressLiveStreaming extends StatefulWidget {
     required this.useTokenMode,
     required this.isHost,
     required this.cameraEnabled,
+    required this.yieldCanvasToPk,
     required this.publishStreamId,
     required this.playStreamId,
     required this.hostName,
@@ -1983,6 +1989,9 @@ class _StableZegoExpressLiveStreaming extends StatefulWidget {
   final bool useTokenMode;
   final bool isHost;
   final bool cameraEnabled;
+
+  /// PK panes are showing this camera. Do not bind the hidden full-screen view.
+  final bool yieldCanvasToPk;
   final String publishStreamId;
   final String playStreamId;
   final String hostName;
@@ -2040,6 +2049,12 @@ class _StableZegoExpressLiveStreamingState
         oldWidget.cameraEnabled != widget.cameraEnabled &&
         _loggedIn) {
       unawaited(_applyCameraState(widget.cameraEnabled));
+    }
+    if (oldWidget.yieldCanvasToPk != widget.yieldCanvasToPk &&
+        _loggedIn &&
+        _canvasViewId != null) {
+      if (widget.yieldCanvasToPk) return;
+      unawaited(_bindLiveCanvas(_canvasViewId!));
     }
   }
 
@@ -2177,6 +2192,16 @@ class _StableZegoExpressLiveStreamingState
     try {
       await express.ZegoExpressEngine.destroyEngine();
     } catch (_) {}
+    _controller.liveExpressMultiRoom = false;
+
+    // Multi-room must be set before the engine starts. PK then joins the
+    // other host's room without logging out of this live.
+    try {
+      await express.ZegoExpressEngine.setRoomMode(
+        express.ZegoRoomMode.MultiRoom,
+      );
+      _controller.liveExpressMultiRoom = true;
+    } catch (_) {}
 
     final profile = express.ZegoEngineProfile(
       widget.appId,
@@ -2235,8 +2260,11 @@ class _StableZegoExpressLiveStreamingState
   /// Points the existing publish/play at [viewId] without logging in again.
   /// PK panes call this to hand the camera back when the battle ends.
   Future<void> _bindLiveCanvas(int viewId) async {
+    final pkHoldsCanvas =
+        widget.yieldCanvasToPk || _controller.isInRoomPkActive;
     final canvas = express.ZegoCanvas.view(viewId)
       ..viewMode = express.ZegoViewMode.AspectFill;
+    final roomId = widget.liveId.trim();
 
     if (widget.isHost) {
       // Free beauty must be armed before preview, or the camera ignores it.
@@ -2248,12 +2276,18 @@ class _StableZegoExpressLiveStreamingState
       await express.ZegoExpressEngine.instance.useFrontCamera(
         _controller.isFrontCamera.value,
       );
-      await express.ZegoExpressEngine.instance.startPreview(canvas: canvas);
+      // Keep publishing, but let the PK panes own the visible preview.
+      if (!pkHoldsCanvas) {
+        await express.ZegoExpressEngine.instance.startPreview(canvas: canvas);
+      }
       await express.ZegoExpressEngine.instance.startPublishingStream(
         widget.publishStreamId.trim(),
+        config: express.ZegoPublisherConfig(roomID: roomId),
       );
       return;
     }
+
+    if (pkHoldsCanvas) return;
 
     final streamId = widget.playStreamId.trim();
     _activePlayStreamId = streamId;
@@ -2261,6 +2295,10 @@ class _StableZegoExpressLiveStreamingState
     await express.ZegoExpressEngine.instance.startPlayingStream(
       streamId,
       canvas: canvas,
+      config: express.ZegoPlayerConfig(
+        express.ZegoStreamResourceMode.OnlyRTC,
+        roomID: roomId,
+      ),
     );
   }
 
@@ -2334,6 +2372,7 @@ class _StableZegoExpressLiveStreamingState
     express.ZegoExpressEngine.onRoomStreamUpdate =
         (roomID, updateType, streamList, extendedData) {
           if (widget.isHost || roomID != widget.liveId) return;
+          if (widget.yieldCanvasToPk || _controller.isInRoomPkActive) return;
           if (updateType != express.ZegoUpdateType.Add) return;
           final viewId = _canvasViewId;
           if (viewId == null) return;
@@ -2354,6 +2393,10 @@ class _StableZegoExpressLiveStreamingState
             express.ZegoExpressEngine.instance.startPlayingStream(
               stream,
               canvas: canvas,
+              config: express.ZegoPlayerConfig(
+                express.ZegoStreamResourceMode.OnlyRTC,
+                roomID: widget.liveId.trim(),
+              ),
             ),
           );
         };
@@ -2380,6 +2423,7 @@ class _StableZegoExpressLiveStreamingState
   Future<void> _stop() async {
     _stopping = true;
     _reconnectTimer?.cancel();
+    _controller.liveExpressMultiRoom = false;
     try {
       if (widget.isHost) {
         await express.ZegoExpressEngine.instance.stopPublishingStream();

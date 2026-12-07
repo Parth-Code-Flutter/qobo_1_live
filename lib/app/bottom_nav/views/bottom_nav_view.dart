@@ -44,36 +44,42 @@ class BottomNavView extends GetView<BottomNavController> {
     String label,
     String onIcon,
     String offIcon,
+    IconData? icon,
     Color accent,
   })>[
     (
-      label: 'Discover',
-      onIcon: kNavDiscoverOn,
-      offIcon: kNavDiscoverOff,
-      accent: _discover,
+      label: 'Live',
+      onIcon: '',
+      offIcon: '',
+      icon: Icons.videocam_rounded,
+      accent: _livePink,
     ),
     (
       label: 'Rooms',
       onIcon: kNavRoomsOn,
       offIcon: kNavRoomsOff,
+      icon: null,
       accent: _rooms,
     ),
     (
-      label: 'Live',
-      onIcon: '',
-      offIcon: '',
-      accent: _livePink,
+      label: 'Discover',
+      onIcon: kNavDiscoverOn,
+      offIcon: kNavDiscoverOff,
+      icon: null,
+      accent: _discover,
     ),
     (
       label: 'Messages',
       onIcon: kNavMessagesOn,
       offIcon: kNavMessagesOff,
+      icon: null,
       accent: _messages,
     ),
     (
       label: 'Profile',
       onIcon: kNavProfileOn,
       offIcon: kNavProfileOff,
+      icon: null,
       accent: _profile,
     ),
   ];
@@ -104,9 +110,9 @@ class BottomNavView extends GetView<BottomNavController> {
               fit: StackFit.expand,
               children: [
                 switch (controller.selectedIndex.value) {
-                  0 => const DiscoverTabView(),
+                  0 => const LiveRoomView(),
                   1 => const RoomsTabView(),
-                  2 => const LiveRoomView(),
+                  2 => const DiscoverTabView(),
                   3 => const MessagesTabView(),
                   4 => ProfileTabView(
                       onLogoutPressed: controller.onLogoutPressed,
@@ -212,6 +218,7 @@ class _SparkBottomNavBar extends StatelessWidget {
         String label,
         String onIcon,
         String offIcon,
+        IconData? icon,
         Color accent,
       })> tabs;
 
@@ -258,8 +265,9 @@ class _SparkBottomNavBar extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: List.generate(tabs.length, (i) {
-                        final isLive = i == BottomNavController.goLiveTabIndex;
-                        if (isLive) {
+                        final isCenter =
+                            i == BottomNavController.discoverTabIndex;
+                        if (isCenter) {
                           return Expanded(
                             child: _LiveLabelSlot(
                               selected: selectedIndex == i,
@@ -272,6 +280,7 @@ class _SparkBottomNavBar extends StatelessWidget {
                             label: tabs[i].label,
                             onIcon: tabs[i].onIcon,
                             offIcon: tabs[i].offIcon,
+                            icon: tabs[i].icon,
                             accent: tabs[i].accent,
                             selected: selectedIndex == i,
                             showMessageBadge:
@@ -286,16 +295,15 @@ class _SparkBottomNavBar extends StatelessWidget {
               ),
             ),
           ),
-          // Center column keeps equal spacing; Live chrome is drawn as one unit below.
-          // Live FAB + "Live" label sit together so the text stays under the icon.
+          // Center column keeps equal spacing; Discover chrome is drawn as one unit below.
           Positioned(
             left: 0,
             right: 0,
             bottom: bottomInset + 6,
             child: Center(
               child: _LiveFabWithLabel(
-                selected: selectedIndex == BottomNavController.goLiveTabIndex,
-                onTap: () => onTap(BottomNavController.goLiveTabIndex),
+                selected: selectedIndex == BottomNavController.discoverTabIndex,
+                onTap: () => onTap(BottomNavController.discoverTabIndex),
               ),
             ),
           ),
@@ -319,6 +327,7 @@ class _SideTab extends StatelessWidget {
     required this.label,
     required this.onIcon,
     required this.offIcon,
+    required this.icon,
     required this.accent,
     required this.selected,
     required this.onTap,
@@ -328,6 +337,7 @@ class _SideTab extends StatelessWidget {
   final String label;
   final String onIcon;
   final String offIcon;
+  final IconData? icon;
   final Color accent;
   final bool selected;
   final VoidCallback onTap;
@@ -366,11 +376,14 @@ class _SideTab extends StatelessWidget {
                         ],
                       ),
                     ),
-                  SvgPicture.asset(
-                    selected ? onIcon : offIcon,
-                    width: 26,
-                    height: 26,
-                  ),
+                  if (icon != null)
+                    Icon(icon, size: 26, color: color)
+                  else
+                    SvgPicture.asset(
+                      selected ? onIcon : offIcon,
+                      width: 26,
+                      height: 26,
+                    ),
                   if (showMessageBadge)
                     Positioned(
                       right: -2,
@@ -479,7 +492,7 @@ class _LiveFabWithLabel extends StatelessWidget {
           _LiveFabButton(selected: selected),
           const SizedBox(height: 4),
           Text(
-            'Live',
+            'Discover',
             maxLines: 1,
             style: TextStyle(
               fontSize: 10,
@@ -560,111 +573,13 @@ class _LiveFabButton extends StatelessWidget {
               ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: selected ? _liveSelectedGlyph() : _liveIdleGlyph(),
+        padding: const EdgeInsets.all(12),
+        child: SvgPicture.asset(
+          selected ? kNavDiscoverOn : kNavDiscoverOff,
+          width: 28,
+          height: 28,
         ),
       ),
     );
   }
-
-  Widget _liveSelectedGlyph() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          Icons.sensors_rounded,
-          size: 11,
-          color: kColorWhite.withValues(alpha: 0.95),
-        ),
-        const SizedBox(height: 1),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 16,
-              height: 11,
-              decoration: BoxDecoration(
-                color: kColorWhite,
-                borderRadius: BorderRadius.circular(2),
-              ),
-              child: Center(
-                child: Container(
-                  width: 4,
-                  height: 4,
-                  decoration: const BoxDecoration(
-                    color: BottomNavView._livePink,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ),
-            CustomPaint(
-              size: const Size(4, 7),
-              painter: _LensConePainter(color: kColorWhite),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          decoration: BoxDecoration(
-            color: kColorWhite,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: const Text(
-            'LIVE',
-            style: TextStyle(
-              color: Color(0xFFE60067),
-              fontSize: 7,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.6,
-              height: 1.1,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _liveIdleGlyph() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.videocam_outlined, size: 20, color: BottomNavView._idle),
-        const SizedBox(height: 2),
-        Text(
-          'LIVE',
-          style: TextStyle(
-            color: BottomNavView._idle,
-            fontSize: 7,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.5,
-            height: 1,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LensConePainter extends CustomPainter {
-  _LensConePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, 1)
-      ..lineTo(size.width, size.height / 2)
-      ..lineTo(0, size.height - 1)
-      ..close();
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LensConePainter oldDelegate) =>
-      oldDelegate.color != color;
 }

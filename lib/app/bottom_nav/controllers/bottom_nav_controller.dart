@@ -32,14 +32,15 @@ class BottomNavController extends GetxController {
       Get.isRegistered<UserSessionController>()
       ? Get.find<UserSessionController>()
       : Get.put(UserSessionController(), permanent: true);
-  final selectedIndex = goLiveTabIndex.obs;
+  final selectedIndex = discoverTabIndex.obs;
   final permissionBlocked = false.obs;
   final showOpenSettings = false.obs;
   Map<String, dynamic>? profileData;
   bool _isOpeningOwnProfileSheet = false;
 
+  static const int goLiveTabIndex = 0;
   static const int roomsTabIndex = 1;
-  static const int goLiveTabIndex = 2;
+  static const int discoverTabIndex = 2;
   static const int messagesTabIndex = 3;
   static const int profileTabIndex = 4;
 
@@ -47,9 +48,9 @@ class BottomNavController extends GetxController {
   final items =
       const <({String label, String iconPath, String selectedIconPath})>[
         (
-          label: 'Discover',
-          iconPath: kIconDiscover,
-          selectedIconPath: kIconDiscoverEnable,
+          label: 'Live',
+          iconPath: kIconVideoCamera,
+          selectedIconPath: kIconVideoCamera,
         ),
         (
           label: 'Rooms',
@@ -57,9 +58,9 @@ class BottomNavController extends GetxController {
           selectedIconPath: kIconLiveRoomEnable,
         ),
         (
-          label: 'Go Live',
-          iconPath: kIconVideoCamera,
-          selectedIconPath: kIconVideoCamera,
+          label: 'Discover',
+          iconPath: kIconDiscover,
+          selectedIconPath: kIconDiscoverEnable,
         ),
         (
           label: 'Messages',
@@ -318,7 +319,8 @@ class BottomNavController extends GetxController {
 
   void _applyTabSelection(int index) {
     selectedIndex.value = index;
-    if (index == 0 && Get.isRegistered<DiscoverTabController>()) {
+    if (index == discoverTabIndex &&
+        Get.isRegistered<DiscoverTabController>()) {
       Get.find<DiscoverTabController>().refreshOnTabSelected();
     }
     if (index == roomsTabIndex && Get.isRegistered<LiveRoomController>()) {
@@ -340,7 +342,7 @@ class BottomNavController extends GetxController {
   /// Legacy helper for callers that used to open the removed center heart tab.
   void openHeartTabForAgencyHosts() {
     _popToBottomNavIfNeeded();
-    onNavBarTabSelected(0);
+    onNavBarTabSelected(discoverTabIndex);
   }
 
   bool _popToBottomNavIfNeeded() {

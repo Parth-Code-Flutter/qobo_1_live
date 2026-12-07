@@ -151,7 +151,9 @@ class LiveActionController extends GetxController {
     }
 
     if (Get.isRegistered<BottomNavController>()) {
-      Get.find<BottomNavController>().onNavBarTabSelected(0);
+      Get.find<BottomNavController>().onNavBarTabSelected(
+        BottomNavController.discoverTabIndex,
+      );
       return;
     }
     if (Get.key.currentState?.canPop() ?? false) {

@@ -463,7 +463,9 @@ class AgencyHostListController extends GetxController {
   void onBackPressed() {
     if (embeddedInBottomNav) {
       if (Get.isRegistered<BottomNavController>()) {
-        Get.find<BottomNavController>().onNavBarTabSelected(0);
+        Get.find<BottomNavController>().onNavBarTabSelected(
+          BottomNavController.discoverTabIndex,
+        );
       }
       return;
     }

@@ -537,8 +537,9 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
 
     final controller = Get.find<LiveBroadcastController>();
     return Obx(() {
-      // Rebuild when camera / zego connection / PK bridge changes.
+      // Rebuild when camera, room members, or the PK bridge changes.
       final _ = controller.isCameraOff.value;
+      final __ = controller.zegoMediaUsersTick.value;
       final connected = controller.isZegoConnected.value;
       final bindLocalCamera = controller.isHost.value &&
           (widget.preferLocalUser ||
@@ -553,7 +554,9 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
       // Live streaming publishes on Zego Express. The full-screen feed is
       // hidden during PK, so each host pane has to show that Express video.
       if (controller.isLiveStreamingSession) {
-        if (!connected) return _fallbackAvatar();
+        if (!connected && streamId.isEmpty && !bindLocalCamera) {
+          return _fallbackAvatar();
+        }
         if (bindLocalCamera || streamId.isNotEmpty) {
           return PkExpressHostVideo(
             key: ValueKey(
@@ -565,6 +568,19 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
           );
         }
         return _fallbackAvatar();
+      }
+
+      // Video-room opponent is in another Zego room. Play their relay here.
+      // The local host stays on the party-room camera view below.
+      if (controller.isVideoRoom &&
+          !bindLocalCamera &&
+          streamId.isNotEmpty) {
+        return PkExpressHostVideo(
+          key: ValueKey('pk-room-${widget.userId}-$streamId'),
+          localPublisher: false,
+          streamId: streamId,
+          fallback: _fallbackAvatar(),
+        );
       }
 
       if (!connected || !_screenUtilReady) {
@@ -627,8 +643,8 @@ class _PkHostLiveVideoFillState extends State<PkHostLiveVideoFill> {
           return _fallbackAvatar();
         },
         avatarConfig: ZegoAvatarConfig(
-          // Video-room PK must show the camera, not the audio-mode avatar.
-          showInAudioMode: false,
+          // Same as the video-room seats: camera on top, avatar only when off.
+          showInAudioMode: true,
           showSoundWavesInAudioMode: false,
           builder: (context, size, user, extraInfo) {
             return AppUserAvatar(
@@ -773,10 +789,25 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
     }
     final streamId = widget.streamId.trim();
     if (streamId.isEmpty) return;
+    var roomId = '';
     if (Get.isRegistered<LiveBroadcastController>()) {
-      await Get.find<LiveBroadcastController>().ensurePkBridgeRoomJoined();
+      final live = Get.find<LiveBroadcastController>();
+      roomId = live.pkExpressRoomIdForStream(streamId);
+      if (live.isLiveStreamingSession) {
+        await live.ensurePkExpressRoomJoined(roomId);
+      } else {
+        // Party video rooms stay in their call room. Play the relay there.
+        roomId = live.liveZegoRoomId.trim();
+      }
     }
-    await engine.startPlayingStream(streamId, canvas: canvas);
+    await engine.startPlayingStream(
+      streamId,
+      canvas: canvas,
+      config: express.ZegoPlayerConfig(
+        express.ZegoStreamResourceMode.OnlyRTC,
+        roomID: roomId,
+      ),
+    );
   }
 
   @override
@@ -803,10 +834,13 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
         streamId.isNotEmpty &&
         (streamId == roomPlay || streamId == roomPublish);
     try {
-      if (localPublisher || sharesRoomStream) {
-        await live?.restoreLiveExpressCanvas();
-      } else if (streamId.isNotEmpty) {
-        await express.ZegoExpressEngine.instance.stopPlayingStream(streamId);
+      final pkStillShowing = live?.isInRoomPkActive == true;
+      if (!pkStillShowing) {
+        if (localPublisher || sharesRoomStream) {
+          await live?.restoreLiveExpressCanvas();
+        } else if (streamId.isNotEmpty) {
+          await express.ZegoExpressEngine.instance.stopPlayingStream(streamId);
+        }
       }
     } catch (_) {}
     if (viewId == null) return;
