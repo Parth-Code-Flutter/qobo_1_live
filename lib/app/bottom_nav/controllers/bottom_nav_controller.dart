@@ -32,7 +32,7 @@ class BottomNavController extends GetxController {
       Get.isRegistered<UserSessionController>()
       ? Get.find<UserSessionController>()
       : Get.put(UserSessionController(), permanent: true);
-  final selectedIndex = discoverTabIndex.obs;
+  final selectedIndex = goLiveTabIndex.obs;
   final permissionBlocked = false.obs;
   final showOpenSettings = false.obs;
   Map<String, dynamic>? profileData;
