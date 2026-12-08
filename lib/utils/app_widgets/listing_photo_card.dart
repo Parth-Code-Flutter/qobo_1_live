@@ -31,7 +31,7 @@ class ListingPhotoCard extends StatelessWidget {
   static const radius = 18.0;
 
   /// Shared by Live, audio rooms, and video rooms. Higher means a shorter box.
-  static const aspectRatio = 0.98;
+  static const aspectRatio = 0.84;
 
   /// Hide a missing or zero audience count so the pill stays quiet.
   static String? viewerStat(String? raw) {
@@ -190,8 +190,8 @@ class _CoverPhotoState extends State<_CoverPhoto> {
     final image = url.startsWith('http')
         ? Image.network(
             url,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
+            fit: BoxFit.contain,
+            alignment: Alignment.center,
             width: double.infinity,
             height: double.infinity,
             gaplessPlayback: true,
@@ -204,8 +204,8 @@ class _CoverPhotoState extends State<_CoverPhoto> {
           )
         : Image.asset(
             url,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
+            fit: BoxFit.contain,
+            alignment: Alignment.center,
             width: double.infinity,
             height: double.infinity,
             errorBuilder: (_, __, ___) {

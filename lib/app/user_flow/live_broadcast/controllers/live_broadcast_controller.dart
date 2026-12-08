@@ -770,6 +770,69 @@ class LiveBroadcastController extends GetxController {
   /// stops both PK cameras.
   bool liveExpressMultiRoom = false;
 
+  /// Stream ids Zego has reported inside the live room we are logged into.
+  final Set<String> expressRoomStreamIds = <String>{};
+
+  /// Bumps when [expressRoomStreamIds] changes so PK panes retry playback.
+  final expressRoomStreamsTick = 0.obs;
+
+  /// Bumps when a played stream starts or fails.
+  final pkExpressPlayTick = 0.obs;
+
+  final Set<String> _pkPlayingStreams = <String>{};
+  final Map<String, int> _pkPlayErrors = <String, int>{};
+
+  void noteExpressRoomStreamUpdate({
+    required String roomId,
+    required ZegoUpdateType updateType,
+    required List<String> streamIds,
+  }) {
+    final current = liveZegoRoomId.trim();
+    final incoming = roomId.trim();
+    if (current.isNotEmpty &&
+        incoming.isNotEmpty &&
+        incoming != current &&
+        ZegoLiveIdUtils.sanitize(incoming) != current) {
+      return;
+    }
+    for (final raw in streamIds) {
+      final id = raw.trim();
+      if (id.isEmpty) continue;
+      if (updateType == ZegoUpdateType.Delete) {
+        expressRoomStreamIds.remove(id);
+        _pkPlayingStreams.remove(id);
+      } else {
+        expressRoomStreamIds.add(id);
+      }
+    }
+    expressRoomStreamsTick.value++;
+  }
+
+  void noteExpressPlayerState({
+    required String streamId,
+    required ZegoPlayerState state,
+    required int errorCode,
+  }) {
+    final id = streamId.trim();
+    if (id.isEmpty) return;
+    if (state == ZegoPlayerState.Playing && errorCode == 0) {
+      _pkPlayingStreams.add(id);
+      _pkPlayErrors.remove(id);
+    } else if (errorCode != 0 || state == ZegoPlayerState.NoPlay) {
+      _pkPlayingStreams.remove(id);
+      if (errorCode != 0) _pkPlayErrors[id] = errorCode;
+    }
+    pkExpressPlayTick.value++;
+  }
+
+  bool pkExpressStreamIsPlaying(String streamId) {
+    return _pkPlayingStreams.contains(streamId.trim());
+  }
+
+  int pkExpressPlayError(String streamId) {
+    return _pkPlayErrors[streamId.trim()] ?? 0;
+  }
+
   /// Joins [roomId] beside the current live room so the other host's stream
   /// can play. No-op unless this engine was created in multi-room mode.
   Future<void> ensurePkExpressRoomJoined(String roomId) async {
@@ -810,6 +873,8 @@ class LiveBroadcastController extends GetxController {
   Future<void> leavePkBridgeRoom() async {
     final rooms = List<String>.from(_pkExtraRooms);
     _pkExtraRooms.clear();
+    _pkPlayingStreams.clear();
+    _pkPlayErrors.clear();
     for (final room in rooms) {
       if (room.isEmpty || room == liveZegoRoomId.trim()) continue;
       try {
@@ -835,12 +900,26 @@ class LiveBroadcastController extends GetxController {
         _pkIdsMatch(hostUserId, liveZegoUserId);
   }
 
+  bool _sameZegoRoom(String a, String b) {
+    final left = a.trim();
+    final right = b.trim();
+    if (left.isEmpty || right.isEmpty) return false;
+    if (left == right) return true;
+    final sanitizedLeft = ZegoLiveIdUtils.sanitize(left);
+    final sanitizedRight = ZegoLiveIdUtils.sanitize(right);
+    return sanitizedLeft == sanitizedRight;
+  }
+
   /// Stream id to play for a PK host who is not the local publisher.
   ///
-  /// Prefer the relay already inside the room we are in. The other host's
-  /// original stream is only used after a multi-room login.
+  /// This Zego project is single-room, so the other host is visible only as a
+  /// stream inside the room we already joined (the relay), or as a stream Zego
+  /// adds to that room when the battle starts.
   String pkExpressStreamIdForHost(String hostUserId) {
     if (pkPaneIsLocalPublisher(hostUserId)) return '';
+    // Read so PK panes rebuild when a stream is added to this room.
+    final _ = expressRoomStreamsTick.value;
+    final publish = livePublishStreamId.trim();
     if (!Get.isRegistered<PkV1Controller>()) {
       return _pkIdsMatch(hostUserId, _resolvedHostId())
           ? livePlayStreamId.trim()
@@ -848,40 +927,78 @@ class LiveBroadcastController extends GetxController {
     }
     final bridge = Get.find<PkV1Controller>().rtcBridge.value;
     if (bridge == null) {
-      return _pkIdsMatch(hostUserId, _resolvedHostId())
-          ? livePlayStreamId.trim()
-          : '';
+      if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
+        return livePlayStreamId.trim();
+      }
+      return _opponentStreamAlreadyInRoom(publish);
     }
     final room = liveZegoRoomId.trim();
     final sub = bridge.audienceSubscription;
     final isA = _pkIdsMatch(hostUserId, bridge.hostA.hostId);
     final isB = _pkIdsMatch(hostUserId, bridge.hostB.hostId);
-    final inA = room.isNotEmpty && room == bridge.hostA.roomId.trim();
-    final inB = room.isNotEmpty && room == bridge.hostB.roomId.trim();
+    final inA = _sameZegoRoom(room, bridge.hostA.roomId);
+    final inB = _sameZegoRoom(room, bridge.hostB.roomId);
     final relayA = sub.roomAStreamToPlay.trim();
     final relayB = sub.roomBStreamToPlay.trim();
     final streamA = bridge.hostA.streamId.trim();
     final streamB = bridge.hostB.streamId.trim();
 
-    if (inA && isB && relayA.isNotEmpty) return relayA;
-    if (inB && isA && relayB.isNotEmpty) return relayB;
-    if (isA && inA && streamA.isNotEmpty) return streamA;
-    if (isB && inB && streamB.isNotEmpty) return streamB;
+    var relay = '';
+    if (inA && !isA && relayA.isNotEmpty && relayA != publish) relay = relayA;
+    if (relay.isEmpty && inB && !isB && relayB.isNotEmpty && relayB != publish) {
+      relay = relayB;
+    }
+    if (relay.isEmpty && isB && relayA.isNotEmpty && relayA != publish) {
+      relay = relayA;
+    }
+    if (relay.isEmpty && isA && relayB.isNotEmpty && relayB != publish) {
+      relay = relayB;
+    }
+
+    final native = isA
+        ? streamA
+        : isB
+        ? streamB
+        : '';
     if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
       final local = livePlayStreamId.trim();
       if (local.isNotEmpty) return local;
+      if (native.isNotEmpty) return native;
     }
-    if (isA && streamA.isNotEmpty) return streamA;
-    if (isB && streamB.isNotEmpty) return streamB;
-    if (inA && relayA.isNotEmpty) return relayA;
-    if (inB && relayB.isNotEmpty) return relayB;
+    final inRoom = _opponentStreamAlreadyInRoom(publish);
+    if (relay.isNotEmpty && expressRoomStreamIds.contains(relay)) return relay;
+    if (native.isNotEmpty &&
+        native != publish &&
+        expressRoomStreamIds.contains(native)) {
+      return native;
+    }
+    if (inRoom.isNotEmpty) return inRoom;
+    if (relay.isNotEmpty) return relay;
+    if (liveExpressMultiRoom && native.isNotEmpty && native != publish) {
+      return native;
+    }
+    return '';
+  }
+
+  /// A stream in this room that is not the host already on camera.
+  String _opponentStreamAlreadyInRoom(String publish) {
+    final play = livePlayStreamId.trim();
+    for (final id in expressRoomStreamIds) {
+      final stream = id.trim();
+      if (stream.isEmpty || stream == publish || stream == play) continue;
+      return stream;
+    }
     return '';
   }
 
   /// Room that [streamId] must be played from during PK.
+  ///
+  /// Single-room mode ignores a foreign room id, and passing one makes Zego
+  /// look for the challenged host in a room we are not in.
   String pkExpressRoomIdForStream(String streamId) {
-    final id = streamId.trim();
     final current = liveZegoRoomId.trim();
+    if (!liveExpressMultiRoom) return current;
+    final id = streamId.trim();
     if (id.isEmpty || !Get.isRegistered<PkV1Controller>()) return current;
     final bridge = Get.find<PkV1Controller>().rtcBridge.value;
     if (bridge == null) return current;
@@ -889,8 +1006,8 @@ class LiveBroadcastController extends GetxController {
     final relayB = bridge.audienceSubscription.roomBStreamToPlay.trim();
     final bridgeRoom = bridge.audienceSubscription.bridgeRoomId.trim();
     if ((id == relayA || id == relayB) && bridgeRoom.isNotEmpty) {
-      final inA = current.isNotEmpty && current == bridge.hostA.roomId.trim();
-      final inB = current.isNotEmpty && current == bridge.hostB.roomId.trim();
+      final inA = _sameZegoRoom(current, bridge.hostA.roomId);
+      final inB = _sameZegoRoom(current, bridge.hostB.roomId);
       if ((id == relayA && inA) || (id == relayB && inB)) return current;
       return bridgeRoom;
     }

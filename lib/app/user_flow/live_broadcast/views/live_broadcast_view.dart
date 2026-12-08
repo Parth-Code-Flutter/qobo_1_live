@@ -2368,6 +2368,11 @@ class _StableZegoExpressLiveStreamingState
 
     express.ZegoExpressEngine.onPlayerStateUpdate =
         (streamID, state, errorCode, extendedData) {
+          _controller.noteExpressPlayerState(
+            streamId: streamID,
+            state: state,
+            errorCode: errorCode,
+          );
           if (streamID != _activePlayStreamId) return;
           if (!mounted) return;
           if (state == express.ZegoPlayerState.Playing) {
@@ -2386,6 +2391,13 @@ class _StableZegoExpressLiveStreamingState
 
     express.ZegoExpressEngine.onRoomStreamUpdate =
         (roomID, updateType, streamList, extendedData) {
+          _controller.noteExpressRoomStreamUpdate(
+            roomId: roomID,
+            updateType: updateType,
+            streamIds: streamList
+                .map((item) => item.streamID)
+                .toList(growable: false),
+          );
           if (widget.isHost || roomID != widget.liveId) return;
           if (widget.yieldCanvasToPk || _controller.isInRoomPkActive) return;
           if (updateType != express.ZegoUpdateType.Add) return;
