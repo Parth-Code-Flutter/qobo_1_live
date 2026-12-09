@@ -749,10 +749,8 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
   int? _viewId;
   var _failed = false;
   var _playing = false;
-  var _retries = 0;
   Worker? _streamWorker;
   Worker? _playWorker;
-  Timer? _retryTimer;
 
   @override
   void initState() {
@@ -765,7 +763,9 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
         Get.isRegistered<LiveBroadcastController>()) {
       final live = Get.find<LiveBroadcastController>();
       _streamWorker = ever(live.expressRoomStreamsTick, (_) {
-        _retrySoon(reset: true);
+        final viewId = _viewId;
+        if (!mounted || _playing || viewId == null) return;
+        unawaited(_attach(viewId));
       });
       _playWorker = ever(live.pkExpressPlayTick, (_) {
         if (!mounted) return;
@@ -773,7 +773,6 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
         if (playing != _playing) {
           setState(() => _playing = playing);
         }
-        if (!playing) _retrySoon();
       });
     }
     unawaited(_open());
@@ -787,22 +786,8 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
       return;
     }
     _playing = false;
-    _retries = 0;
     final viewId = _viewId;
     if (viewId != null) unawaited(_attach(viewId));
-  }
-
-  void _retrySoon({bool reset = false}) {
-    if (widget.localPublisher || _playing) return;
-    if (reset) _retries = 0;
-    if (_retries > 20) return;
-    _retryTimer?.cancel();
-    _retryTimer = Timer(const Duration(milliseconds: 700), () {
-      final viewId = _viewId;
-      if (!mounted || _playing || viewId == null) return;
-      _retries++;
-      unawaited(_attach(viewId));
-    });
   }
 
   Future<void> _open() async {
@@ -837,43 +822,34 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
     final streamId = widget.streamId.trim();
     if (streamId.isEmpty) return;
     var roomId = '';
-    var singleRoom = true;
     if (Get.isRegistered<LiveBroadcastController>()) {
       final live = Get.find<LiveBroadcastController>();
-      singleRoom = !live.liveExpressMultiRoom;
-      roomId = live.pkExpressRoomIdForStream(streamId);
-      if (live.isLiveStreamingSession && !singleRoom) {
-        await live.ensurePkExpressRoomJoined(roomId);
-      } else {
-        // Stay in the live room. A second login drops this host's camera.
-        roomId = live.liveZegoRoomId.trim();
-      }
-      if (live.pkExpressPlayError(streamId) != 0) {
-        try {
-          await engine.stopPlayingStream(streamId);
-        } catch (_) {}
+      // Cross-room play uses the stream id. roomID stays the room we logged
+      // into. Joining the other host's room would drop this live.
+      roomId = live.liveZegoRoomId.trim();
+      if (live.liveExpressMultiRoom) {
+        final remoteRoom = live.pkExpressRoomIdForStream(streamId);
+        if (remoteRoom.isNotEmpty && remoteRoom != roomId) {
+          await live.ensurePkExpressRoomJoined(remoteRoom);
+          roomId = remoteRoom;
+        }
       }
     }
+    debugPrint('PK play host stream=$streamId in room=$roomId');
     try {
       await engine.startPlayingStream(
         streamId,
         canvas: canvas,
         config: express.ZegoPlayerConfig(
-          // Default can fall through to L3 when the other host is not in this
-          // room. OnlyRTC never sees that stream in single-room mode.
-          singleRoom
-              ? express.ZegoStreamResourceMode.Default
-              : express.ZegoStreamResourceMode.OnlyRTC,
+          express.ZegoStreamResourceMode.OnlyRTC,
           roomID: roomId,
         ),
       );
     } catch (_) {}
-    _retrySoon();
   }
 
   @override
   void dispose() {
-    _retryTimer?.cancel();
     _streamWorker?.dispose();
     _playWorker?.dispose();
     final viewId = _viewId;

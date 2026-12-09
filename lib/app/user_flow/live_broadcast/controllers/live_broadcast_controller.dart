@@ -912,72 +912,69 @@ class LiveBroadcastController extends GetxController {
 
   /// Stream id to play for a PK host who is not the local publisher.
   ///
-  /// This Zego project is single-room, so the other host is visible only as a
-  /// stream inside the room we already joined (the relay), or as a stream Zego
-  /// adds to that room when the battle starts.
+  /// Zego can play another room's RTC stream by stream id under the same app,
+  /// without logging into that room. Hosts and audience both use this so each
+  /// pane shows a camera, not the profile photo.
   String pkExpressStreamIdForHost(String hostUserId) {
     if (pkPaneIsLocalPublisher(hostUserId)) return '';
-    // Read so PK panes rebuild when a stream is added to this room.
+    // Read so PK panes rebuild when a stream is added or the bridge arrives.
     final _ = expressRoomStreamsTick.value;
     final publish = livePublishStreamId.trim();
-    if (!Get.isRegistered<PkV1Controller>()) {
-      return _pkIdsMatch(hostUserId, _resolvedHostId())
-          ? livePlayStreamId.trim()
-          : '';
+    final play = livePlayStreamId.trim();
+    if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
+      if (play.isNotEmpty) return play;
     }
-    final bridge = Get.find<PkV1Controller>().rtcBridge.value;
+    if (!Get.isRegistered<PkV1Controller>()) return '';
+    final pk = Get.find<PkV1Controller>();
+    final bridge = pk.rtcBridge.value;
     if (bridge == null) {
-      if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
-        return livePlayStreamId.trim();
-      }
       return _opponentStreamAlreadyInRoom(publish);
     }
-    final room = liveZegoRoomId.trim();
-    final sub = bridge.audienceSubscription;
-    final isA = _pkIdsMatch(hostUserId, bridge.hostA.hostId);
-    final isB = _pkIdsMatch(hostUserId, bridge.hostB.hostId);
-    final inA = _sameZegoRoom(room, bridge.hostA.roomId);
-    final inB = _sameZegoRoom(room, bridge.hostB.roomId);
-    final relayA = sub.roomAStreamToPlay.trim();
-    final relayB = sub.roomBStreamToPlay.trim();
+
     final streamA = bridge.hostA.streamId.trim();
     final streamB = bridge.hostB.streamId.trim();
-
-    var relay = '';
-    if (inA && !isA && relayA.isNotEmpty && relayA != publish) relay = relayA;
-    if (relay.isEmpty && inB && !isB && relayB.isNotEmpty && relayB != publish) {
-      relay = relayB;
-    }
-    if (relay.isEmpty && isB && relayA.isNotEmpty && relayA != publish) {
-      relay = relayA;
-    }
-    if (relay.isEmpty && isA && relayB.isNotEmpty && relayB != publish) {
-      relay = relayB;
-    }
-
-    final native = isA
+    final matched = _pkIdsMatch(hostUserId, bridge.hostA.hostId)
         ? streamA
-        : isB
+        : _pkIdsMatch(hostUserId, bridge.hostB.hostId)
         ? streamB
         : '';
-    if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
-      final local = livePlayStreamId.trim();
-      if (local.isNotEmpty) return local;
-      if (native.isNotEmpty) return native;
+    if (matched.isNotEmpty && matched != publish) return matched;
+
+    // Host ids on the session and the bridge can differ. The camera we still
+    // need is the bridge stream that is not already this room's host.
+    final room = liveZegoRoomId.trim();
+    final aIsHere =
+        _sameZegoRoom(room, bridge.hostA.roomId) ||
+        streamA == publish ||
+        streamA == play;
+    final bIsHere =
+        _sameZegoRoom(room, bridge.hostB.roomId) ||
+        streamB == publish ||
+        streamB == play;
+    if (aIsHere && !bIsHere && streamB.isNotEmpty && streamB != publish) {
+      return streamB;
     }
-    final inRoom = _opponentStreamAlreadyInRoom(publish);
-    if (relay.isNotEmpty && expressRoomStreamIds.contains(relay)) return relay;
-    if (native.isNotEmpty &&
-        native != publish &&
-        expressRoomStreamIds.contains(native)) {
-      return native;
+    if (bIsHere && !aIsHere && streamA.isNotEmpty && streamA != publish) {
+      return streamA;
     }
-    if (inRoom.isNotEmpty) return inRoom;
-    if (relay.isNotEmpty) return relay;
-    if (liveExpressMultiRoom && native.isNotEmpty && native != publish) {
-      return native;
+
+    final relayA = bridge.audienceSubscription.roomAStreamToPlay.trim();
+    final relayB = bridge.audienceSubscription.roomBStreamToPlay.trim();
+    if (_sameZegoRoom(room, bridge.hostA.roomId) &&
+        relayA.isNotEmpty &&
+        relayA != publish &&
+        relayA != play) {
+      return relayA;
     }
-    return '';
+    if (_sameZegoRoom(room, bridge.hostB.roomId) &&
+        relayB.isNotEmpty &&
+        relayB != publish &&
+        relayB != play) {
+      return relayB;
+    }
+    if (!aIsHere && streamA.isNotEmpty && streamA != publish) return streamA;
+    if (!bIsHere && streamB.isNotEmpty && streamB != publish) return streamB;
+    return _opponentStreamAlreadyInRoom(publish);
   }
 
   /// A stream in this room that is not the host already on camera.

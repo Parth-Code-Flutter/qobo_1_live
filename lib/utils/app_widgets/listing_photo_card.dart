@@ -7,10 +7,10 @@ import 'package:qobo_one_live/utils/geo/country_flag_utils.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
-/// Discover-style photo card, kept a little shorter than the Discover grid.
+/// Discover-style photo card for Live, audio rooms, and video rooms.
 ///
-/// Discover compact cards use aspect ratio 0.56. Room and live lists use
-/// [aspectRatio] so the same photo, badge, and identity layout fits smaller.
+/// Uses the same box size as the Discover grid so profile photos fill the
+/// card the same way.
 class ListingPhotoCard extends StatelessWidget {
   const ListingPhotoCard({
     super.key,
@@ -30,8 +30,8 @@ class ListingPhotoCard extends StatelessWidget {
 
   static const radius = 18.0;
 
-  /// Shared by Live, audio rooms, and video rooms. Higher means a shorter box.
-  static const aspectRatio = 0.84;
+  /// Same as Discover's compact grid (`childAspectRatio: 0.56`).
+  static const aspectRatio = 0.56;
 
   /// Hide a missing or zero audience count so the pill stays quiet.
   static String? viewerStat(String? raw) {
@@ -190,8 +190,8 @@ class _CoverPhotoState extends State<_CoverPhoto> {
     final image = url.startsWith('http')
         ? Image.network(
             url,
-            fit: BoxFit.contain,
-            alignment: Alignment.center,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
             width: double.infinity,
             height: double.infinity,
             gaplessPlayback: true,
@@ -204,8 +204,8 @@ class _CoverPhotoState extends State<_CoverPhoto> {
           )
         : Image.asset(
             url,
-            fit: BoxFit.contain,
-            alignment: Alignment.center,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
             width: double.infinity,
             height: double.infinity,
             errorBuilder: (_, __, ___) {
