@@ -824,18 +824,12 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
     var roomId = '';
     if (Get.isRegistered<LiveBroadcastController>()) {
       final live = Get.find<LiveBroadcastController>();
-      // Cross-room play uses the stream id. roomID stays the room we logged
-      // into. Joining the other host's room would drop this live.
-      roomId = live.liveZegoRoomId.trim();
-      if (live.liveExpressMultiRoom) {
-        final remoteRoom = live.pkExpressRoomIdForStream(streamId);
-        if (remoteRoom.isNotEmpty && remoteRoom != roomId) {
-          await live.ensurePkExpressRoomJoined(remoteRoom);
-          roomId = remoteRoom;
-        }
-      }
+      // Play the opponent from the room they publish in. Do not loginRoom
+      // there — a second login drops this live and the local camera.
+      roomId = live.pkExpressRoomIdForStream(streamId);
+      if (roomId.isEmpty) roomId = live.liveZegoRoomId.trim();
     }
-    debugPrint('PK play host stream=$streamId in room=$roomId');
+    debugPrint('PK play host stream=$streamId from room=$roomId');
     try {
       await engine.startPlayingStream(
         streamId,
@@ -892,17 +886,8 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
   @override
   Widget build(BuildContext context) {
     if (_failed || _view == null) return widget.fallback;
-    // A canvas with no frames is a hole on Android and shows whatever is
-    // behind the PK pane. Keep the cover up until the other host is playing.
-    if (!widget.localPublisher && !_playing) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          _view!,
-          widget.fallback,
-        ],
-      );
-    }
-    return _view!;
+    // The canvas is the remote video. Covering it until a callback kept the
+    // profile photo on screen after the opponent's camera had started.
+    return ColoredBox(color: const Color(0xFF120B1C), child: _view!);
   }
 }

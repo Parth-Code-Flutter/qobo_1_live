@@ -931,8 +931,8 @@ class LiveBroadcastController extends GetxController {
       return _opponentStreamAlreadyInRoom(publish);
     }
 
-    final streamA = bridge.hostA.streamId.trim();
-    final streamB = bridge.hostB.streamId.trim();
+    final streamA = _pkHostPublishStream(bridge.hostA);
+    final streamB = _pkHostPublishStream(bridge.hostB);
     final matched = _pkIdsMatch(hostUserId, bridge.hostA.hostId)
         ? streamA
         : _pkIdsMatch(hostUserId, bridge.hostB.hostId)
@@ -977,6 +977,19 @@ class LiveBroadcastController extends GetxController {
     return _opponentStreamAlreadyInRoom(publish);
   }
 
+  /// The stream this host is publishing. Uses the bridge id, or the same
+  /// `stream_{zegoRoom}_{user}` id this app publishes when the bridge omits it.
+  String _pkHostPublishStream(PkRtcHostStream host) {
+    final explicit = host.streamId.trim();
+    if (explicit.isNotEmpty) return explicit;
+    final room = host.roomId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
+    final user = host.hostId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
+    if (!room.startsWith('ls') || user.isEmpty) return '';
+    final safeRoom = room.length > 128 ? room.substring(0, 128) : room;
+    final safeUser = user.length > 32 ? user.substring(0, 32) : user;
+    return 'stream_${safeRoom}_$safeUser';
+  }
+
   /// A stream in this room that is not the host already on camera.
   String _opponentStreamAlreadyInRoom(String publish) {
     final play = livePlayStreamId.trim();
@@ -988,35 +1001,41 @@ class LiveBroadcastController extends GetxController {
     return '';
   }
 
-  /// Room that [streamId] must be played from during PK.
+  /// Room where [streamId] is published.
   ///
-  /// Single-room mode ignores a foreign room id, and passing one makes Zego
-  /// look for the challenged host in a room we are not in.
+  /// This room's host is played from the room we already joined. The other
+  /// host is played from their room by stream id. We do not log into that
+  /// room, so this live and its camera stay up.
   String pkExpressRoomIdForStream(String streamId) {
     final current = liveZegoRoomId.trim();
-    if (!liveExpressMultiRoom) return current;
     final id = streamId.trim();
-    if (id.isEmpty || !Get.isRegistered<PkV1Controller>()) return current;
+    if (id.isEmpty) return current;
+    if (id == livePublishStreamId.trim() || id == livePlayStreamId.trim()) {
+      return current;
+    }
+    if (!Get.isRegistered<PkV1Controller>()) return current;
     final bridge = Get.find<PkV1Controller>().rtcBridge.value;
     if (bridge == null) return current;
     final relayA = bridge.audienceSubscription.roomAStreamToPlay.trim();
     final relayB = bridge.audienceSubscription.roomBStreamToPlay.trim();
-    final bridgeRoom = bridge.audienceSubscription.bridgeRoomId.trim();
-    if ((id == relayA || id == relayB) && bridgeRoom.isNotEmpty) {
-      final inA = _sameZegoRoom(current, bridge.hostA.roomId);
-      final inB = _sameZegoRoom(current, bridge.hostB.roomId);
-      if ((id == relayA && inA) || (id == relayB && inB)) return current;
-      return bridgeRoom;
-    }
-    if (id == bridge.hostA.streamId.trim() &&
-        bridge.hostA.roomId.trim().isNotEmpty) {
-      return bridge.hostA.roomId.trim();
-    }
-    if (id == bridge.hostB.streamId.trim() &&
-        bridge.hostB.roomId.trim().isNotEmpty) {
-      return bridge.hostB.roomId.trim();
+    if (id == relayA || id == relayB) return current;
+
+    final source = _pkIdsMatchStream(id, bridge.hostA)
+        ? bridge.hostA.roomId
+        : _pkIdsMatchStream(id, bridge.hostB)
+        ? bridge.hostB.roomId
+        : '';
+    final room = source.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
+    if (room.startsWith('ls')) {
+      return room.length > 128 ? room.substring(0, 128) : room;
     }
     return current;
+  }
+
+  bool _pkIdsMatchStream(String streamId, PkRtcHostStream host) {
+    final id = streamId.trim();
+    if (id.isEmpty) return false;
+    return id == host.streamId.trim() || id == _pkHostPublishStream(host);
   }
 
   /// Ensures host media is ready when PK battle starts.
