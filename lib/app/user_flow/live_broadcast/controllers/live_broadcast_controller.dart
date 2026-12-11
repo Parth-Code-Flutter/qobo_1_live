@@ -56,6 +56,7 @@ import 'package:qobo_one_live/utils/user_role.dart';
 import 'package:qobo_one_live/utils/ui_utils/vip_entrance_overlay.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:zego_express_engine/zego_express_engine.dart';
+import 'package:zego_uikit/zego_uikit.dart';
 import 'package:zego_uikit_prebuilt_live_streaming/zego_uikit_prebuilt_live_streaming.dart';
 import 'package:qobo_one_live/utils/zego_engine_utils.dart';
 import 'package:qobo_one_live/utils/zego_live_id_utils.dart';
@@ -241,6 +242,10 @@ class LiveBroadcastController extends GetxController {
   VoidCallback? _viewerCountListener;
   Worker? _pkActiveWorker;
   var _exitReported = false;
+  var _portalCloseStarted = false;
+  var _portalSeatLockApplied = false;
+  var _portalLockAll = false;
+  final Set<int> _portalLockedSeatNos = <int>{};
   var _hostEndConfirmed = false;
   var _giftSendInFlight = false;
 
@@ -917,8 +922,11 @@ class LiveBroadcastController extends GetxController {
   /// pane shows a camera, not the profile photo.
   String pkExpressStreamIdForHost(String hostUserId) {
     if (pkPaneIsLocalPublisher(hostUserId)) return '';
-    // Read so PK panes rebuild when a stream is added or the bridge arrives.
+    // Read so PK panes rebuild when a stream is added, looked up, or the
+    // bridge arrives.
     final _ = expressRoomStreamsTick.value;
+    if (!isLiveStreamingSession) return _pkPartyRoomStreamForHost(hostUserId);
+
     final publish = livePublishStreamId.trim();
     final play = livePlayStreamId.trim();
     if (_pkIdsMatch(hostUserId, _resolvedHostId())) {
@@ -928,6 +936,13 @@ class LiveBroadcastController extends GetxController {
     final pk = Get.find<PkV1Controller>();
     final bridge = pk.rtcBridge.value;
     if (bridge == null) {
+      // PK_RTC_BRIDGE can be late or missing. The session still names both
+      // hosts and their rooms, which is enough to find the other camera.
+      final side = _pkSessionHostEntry(hostUserId);
+      if (side != null) {
+        final stream = _pkHostPublishStream(side);
+        if (stream.isNotEmpty && stream != publish) return stream;
+      }
       return _opponentStreamAlreadyInRoom(publish);
     }
 
@@ -977,17 +992,169 @@ class LiveBroadcastController extends GetxController {
     return _opponentStreamAlreadyInRoom(publish);
   }
 
-  /// The stream this host is publishing. Uses the bridge id, or the same
-  /// `stream_{zegoRoom}_{user}` id this app publishes when the bridge omits it.
+  /// Video party room PK. The host of this room is shown by the group call
+  /// view, so only the other room's host gets a stream id here.
+  ///
+  /// Party rooms publish through ZegoUIKit as `{roomId}_{userId}_main`, not
+  /// the live `stream_ls…` id.
+  String _pkPartyRoomStreamForHost(String hostUserId) {
+    final host = _pkBridgeHostEntry(hostUserId) ??
+        _pkSessionHostEntry(hostUserId);
+    if (host == null) return '';
+    final hostRoom = host.roomId.trim();
+    if (hostRoom.isEmpty || _sameZegoRoom(hostRoom, roomId.value)) return '';
+    final user = host.hostId.trim();
+    if (user.isEmpty) return '';
+    // A live-stream opponent is on another Zego app and cannot be played here.
+    if (ZegoLiveIdUtils.sanitize(hostRoom).startsWith('ls')) return '';
+    final explicit = host.streamId.trim();
+    if (explicit.endsWith('_main')) return explicit;
+    return '${hostRoom}_${ZegoLiveIdUtils.sanitizeUserId(user)}_main';
+  }
+
+  PkRtcHostStream? _pkBridgeHostEntry(String hostUserId) {
+    if (!Get.isRegistered<PkV1Controller>()) return null;
+    final bridge = Get.find<PkV1Controller>().rtcBridge.value;
+    if (bridge == null) return null;
+    if (_pkIdsMatch(hostUserId, bridge.hostA.hostId)) return bridge.hostA;
+    if (_pkIdsMatch(hostUserId, bridge.hostB.hostId)) return bridge.hostB;
+    return null;
+  }
+
+  /// Host and room from the PK session, shaped like a bridge entry.
+  PkRtcHostStream? _pkSessionHostEntry(String hostUserId) {
+    if (!Get.isRegistered<PkV1Controller>()) return null;
+    final session = Get.find<PkV1Controller>().session.value;
+    if (session == null) return null;
+    for (final side in [session.sideA, session.sideB]) {
+      if (!_pkIdsMatch(hostUserId, side.hostId)) continue;
+      return PkRtcHostStream(
+        hostId: side.hostId,
+        displayName: side.displayName,
+        avatarUrl: side.avatarUrl,
+        roomId: side.roomId,
+        streamId: '',
+        rtcToken: '',
+        appId: 0,
+        role: 'publisher',
+      );
+    }
+    return null;
+  }
+
+  /// The live stream this host is publishing.
+  ///
+  /// Uses the bridge id when sent. Otherwise builds the
+  /// `stream_{zegoLiveId}_{user}` id every live host publishes. PK payloads
+  /// usually carry the backend room UUID, not the `ls_…` Zego room, so the
+  /// Zego room is then looked up from the live list.
   String _pkHostPublishStream(PkRtcHostStream host) {
     final explicit = host.streamId.trim();
     if (explicit.isNotEmpty) return explicit;
+    final hostId = host.hostId.trim();
+    if (hostId.isEmpty) return '';
     final room = host.roomId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
-    final user = host.hostId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
-    if (!room.startsWith('ls') || user.isEmpty) return '';
-    final safeRoom = room.length > 128 ? room.substring(0, 128) : room;
-    final safeUser = user.length > 32 ? user.substring(0, 32) : user;
-    return 'stream_${safeRoom}_$safeUser';
+    if (room.startsWith('ls')) {
+      final safeRoom = room.length > 128 ? room.substring(0, 128) : room;
+      return 'stream_${safeRoom}_${ZegoLiveIdUtils.sanitizeUserId(hostId)}';
+    }
+    final cached =
+        _pkLiveStreamByHost[hostId] ?? _pkLiveStreamByHost[host.roomId.trim()];
+    if (cached != null && cached.isNotEmpty) return cached;
+    unawaited(_lookupPkLiveStream(host));
+    return '';
+  }
+
+  /// Live stream ids found for PK hosts, keyed by host id and room id.
+  final Map<String, String> _pkLiveStreamByHost = <String, String>{};
+  final Map<String, DateTime> _pkLiveStreamLookupAt = <String, DateTime>{};
+
+  /// Finds [host]'s live in `GET /api/live-streaming/list` and stores the
+  /// stream it publishes. Retries at most every 8 seconds while unresolved.
+  Future<void> _lookupPkLiveStream(PkRtcHostStream host) async {
+    final hostId = host.hostId.trim();
+    final hostRoom = host.roomId.trim();
+    if (hostId.isEmpty) return;
+    final now = DateTime.now();
+    final last = _pkLiveStreamLookupAt[hostId];
+    if (last != null && now.difference(last).inSeconds < 8) return;
+    _pkLiveStreamLookupAt[hostId] = now;
+
+    String? text(Map<String, dynamic> map, List<String> keys) {
+      for (final key in keys) {
+        final value = map[key]?.toString().trim() ?? '';
+        if (value.isNotEmpty && value != 'null') return value;
+      }
+      return null;
+    }
+
+    const pageSize = 50;
+    try {
+      for (var page = 1; page <= 4; page++) {
+        final body = await _roomRepo.listLiveStreaming(
+          page: page,
+          limit: pageSize,
+          isShowLoader: false,
+        );
+        final data = body?['data'];
+        final items = data is List
+            ? data
+            : data is Map && data['items'] is List
+            ? data['items'] as List
+            : const [];
+        for (final raw in items) {
+          if (raw is! Map) continue;
+          final item = Map<String, dynamic>.from(raw);
+          final zego = item['zegoStreaming'] is Map
+              ? Map<String, dynamic>.from(item['zegoStreaming'] as Map)
+              : const <String, dynamic>{};
+          final itemHost =
+              text(item, const ['hostId', 'host_id', 'userId', 'user_id']) ??
+              '';
+          final roomIds = [
+            for (final key in const [
+              'id',
+              'room_id',
+              'roomId',
+              'liveStreamingId',
+              'live_streaming_id',
+              'zegoLiveId',
+              'zego_live_id',
+            ])
+              item[key]?.toString().trim() ?? '',
+          ];
+          final sameRoom = hostRoom.isNotEmpty && roomIds.contains(hostRoom);
+          if (!sameRoom && !_pkIdsMatch(itemHost, hostId)) continue;
+
+          var stream =
+              text(item, const ['hostStreamId', 'host_stream_id']) ??
+              text(zego, const ['hostStreamId', 'host_stream_id']) ??
+              '';
+          if (stream.isEmpty) {
+            final liveId =
+                text(item, const [
+                  'zegoLiveId',
+                  'zego_live_id',
+                  'liveStreamingId',
+                  'live_streaming_id',
+                ]) ??
+                text(zego, const ['roomId', 'room_id', 'liveId']) ??
+                '';
+            if (liveId.isEmpty) continue;
+            final user = itemHost.isNotEmpty ? itemHost : hostId;
+            stream =
+                'stream_${ZegoLiveIdUtils.sanitize(liveId)}_'
+                '${ZegoLiveIdUtils.sanitizeUserId(user)}';
+          }
+          _pkLiveStreamByHost[hostId] = stream;
+          if (hostRoom.isNotEmpty) _pkLiveStreamByHost[hostRoom] = stream;
+          debugPrint('PK opponent live stream for $hostId: $stream');
+          expressRoomStreamsTick.value++;
+          return;
+        }
+        if (items.length < pageSize) break;
+      }
+    } catch (_) {}
   }
 
   /// A stream in this room that is not the host already on camera.
@@ -1001,41 +1168,14 @@ class LiveBroadcastController extends GetxController {
     return '';
   }
 
-  /// Room where [streamId] is published.
+  /// Room id for `ZegoPlayerConfig.roomID` when playing a PK stream.
   ///
-  /// This room's host is played from the room we already joined. The other
-  /// host is played from their room by stream id. We do not log into that
-  /// room, so this live and its camera stay up.
+  /// Zego ignores it in single-room mode and, in multi-room mode, only
+  /// accepts a room we are logged into. The other host's stream plays by id
+  /// from the room we are already in, so this live and its camera stay up.
   String pkExpressRoomIdForStream(String streamId) {
-    final current = liveZegoRoomId.trim();
-    final id = streamId.trim();
-    if (id.isEmpty) return current;
-    if (id == livePublishStreamId.trim() || id == livePlayStreamId.trim()) {
-      return current;
-    }
-    if (!Get.isRegistered<PkV1Controller>()) return current;
-    final bridge = Get.find<PkV1Controller>().rtcBridge.value;
-    if (bridge == null) return current;
-    final relayA = bridge.audienceSubscription.roomAStreamToPlay.trim();
-    final relayB = bridge.audienceSubscription.roomBStreamToPlay.trim();
-    if (id == relayA || id == relayB) return current;
-
-    final source = _pkIdsMatchStream(id, bridge.hostA)
-        ? bridge.hostA.roomId
-        : _pkIdsMatchStream(id, bridge.hostB)
-        ? bridge.hostB.roomId
-        : '';
-    final room = source.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
-    if (room.startsWith('ls')) {
-      return room.length > 128 ? room.substring(0, 128) : room;
-    }
-    return current;
-  }
-
-  bool _pkIdsMatchStream(String streamId, PkRtcHostStream host) {
-    final id = streamId.trim();
-    if (id.isEmpty) return false;
-    return id == host.streamId.trim() || id == _pkHostPublishStream(host);
+    if (!isLiveStreamingSession) return roomId.value.trim();
+    return liveZegoRoomId.trim();
   }
 
   /// Ensures host media is ready when PK battle starts.
@@ -1408,8 +1548,111 @@ class LiveBroadcastController extends GetxController {
   }
 
   void _setAudioRoomSeats(List<AudioRoomSeatModel> seats) {
-    audioRoomSeats.assignAll(seats);
-    _syncSeatSessionOccupants(seats);
+    final next = _withPortalSeatLocks(seats);
+    audioRoomSeats.assignAll(next);
+    _syncSeatSessionOccupants(next);
+  }
+
+  /// Portal seat-lock snapshot. A later seats refresh keeps these locks.
+  void applyPortalSeatLocks({
+    required bool lockAll,
+    required List<int> lockedSeats,
+  }) {
+    _portalSeatLockApplied = true;
+    _portalLockAll = lockAll;
+    _portalLockedSeatNos
+      ..clear()
+      ..addAll(lockedSeats.where((seatNo) => seatNo > 0));
+    _setAudioRoomSeats(audioRoomSeats.toList());
+  }
+
+  List<AudioRoomSeatModel> _withPortalSeatLocks(List<AudioRoomSeatModel> seats) {
+    if (!_portalSeatLockApplied) return seats;
+    return seats
+        .map((seat) {
+          final locked =
+              _portalLockAll || _portalLockedSeatNos.contains(seat.seatNo);
+          // Someone already on the mic stays visible. Joining that seat
+          // is still blocked until the portal unlocks it.
+          final showLocked = locked && !seat.occupied;
+          if (seat.isLocked == showLocked) return seat;
+          return seat.copyWith(isLocked: showLocked);
+        })
+        .toList(growable: false);
+  }
+
+  bool _isSeatLocked(int seatNo) {
+    if (_portalSeatLockApplied &&
+        (_portalLockAll || _portalLockedSeatNos.contains(seatNo))) {
+      return true;
+    }
+    for (final seat in audioRoomSeats) {
+      if (seat.seatNo == seatNo && seat.isLocked) return true;
+    }
+    return false;
+  }
+
+  /// True when a portal close/ban targets the room this screen is in.
+  bool matchesPortalRoom(String? roomId, String? liveStreamingId) {
+    bool hit(String? raw) {
+      final id = raw?.trim() ?? '';
+      if (id.isEmpty) return false;
+      if (id == audioRoomApiId.trim()) return true;
+      if (id == liveStreamingApiId.trim()) return true;
+      if (id == this.roomId.value.trim()) return true;
+      if (id == liveZegoRoomId.trim()) return true;
+      return false;
+    }
+
+    if (!hit(roomId) && !hit(liveStreamingId)) return false;
+    return true;
+  }
+
+  /// Monitor closed this live or room. Leaves Zego and this screen.
+  /// Does not call the host end API — the portal already closed it.
+  Future<void> forceClosedByPortal({
+    required String reason,
+    bool showDialog = true,
+  }) async {
+    if (_portalCloseStarted || _exitReported) return;
+    _portalCloseStarted = true;
+    _exitReported = true;
+    _stopSeatRefreshPolling();
+    await _stopZegoAfterPortalClose();
+    if (Get.isBottomSheetOpen == true) Get.back();
+    if (showDialog) {
+      final message = reason.trim().isEmpty
+          ? 'This room was closed.'
+          : reason.trim();
+      await CommonAppDialog.showGet<void>(
+        title: 'Room closed',
+        message: message,
+        icon: Icons.videocam_off_rounded,
+        iconAccent: AdminAgencyUi.rose,
+        barrierDismissible: false,
+        actions: const [
+          CommonAppDialogAction(label: 'OK', isPrimary: true),
+        ],
+      );
+    }
+    await _closeLiveStreamLocally();
+  }
+
+  Future<void> _stopZegoAfterPortalClose() async {
+    try {
+      if (isLiveStreamingSession) {
+        if (isHost.value) {
+          await ZegoExpressEngine.instance.stopPublishingStream();
+          await ZegoExpressEngine.instance.stopPreview();
+        }
+        final room = liveZegoRoomId.trim();
+        if (room.isNotEmpty) {
+          await ZegoExpressEngine.instance.logoutRoom(room);
+        }
+        return;
+      }
+      await ZegoUIKit().leaveRoom();
+    } catch (_) {}
   }
 
   /// Drop audience coins when they leave so a rejoin starts at 0.
@@ -6348,6 +6591,10 @@ class LiveBroadcastController extends GetxController {
   }) async {
     final apiRoomId = audioRoomApiId;
     if (apiRoomId.isEmpty || user.id.trim().isEmpty) return;
+    if (_isSeatLocked(seatNo)) {
+      _showRoomToast('Seat', 'Seat $seatNo is locked.', isWarning: true);
+      return;
+    }
 
     final response = await _roomRepo.inviteUserToSeat(
       roomId: apiRoomId,
@@ -6448,6 +6695,11 @@ class LiveBroadcastController extends GetxController {
             : 'User id is missing.',
         isWarning: true,
       );
+      return;
+    }
+
+    if (_isSeatLocked(seatNo)) {
+      _showRoomToast('Seat', 'Seat $seatNo is locked.', isWarning: true);
       return;
     }
 
@@ -6602,6 +6854,12 @@ class LiveBroadcastController extends GetxController {
     bool automatic = false,
   }) async {
     if (seatNo <= 0) return false;
+    if (_isSeatLocked(seatNo)) {
+      if (!automatic) {
+        _showRoomToast('Seat', 'Seat $seatNo is locked.', isWarning: true);
+      }
+      return false;
+    }
     final apiRoomId = audioRoomApiId.trim();
     if (apiRoomId.isEmpty) return false;
 

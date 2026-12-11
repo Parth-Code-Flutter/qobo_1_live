@@ -5,7 +5,6 @@ import 'package:qobo_one_live/app/user_flow/live_action/models/live_map_host.dar
 import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/repo/agency/agency_api_utils.dart';
 import 'package:qobo_one_live/repo/agency/agency_repo.dart';
-import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/agency_session_controller.dart';
 
 import '../../agency_owner_dashboard/models/agency_dashboard_data.dart';
@@ -441,23 +440,23 @@ class AgencyHostListController extends GetxController {
       _fetchHosts(showLoading: showLoading);
 
   Future<void> openAddHost() async {
-    await _session?.ensureHydratedFromDashboard();
-    if (isClosed) return;
-
-    final agencyCode = _session?.agencyCode.value.trim() ?? '';
-    // GetPage routes are registered as dynamic; a typed result here makes
-    // Navigator cast GetPageRoute<dynamic> to Route<bool?> and crashes.
-    final added = await Get.toNamed(
-      Routes.AGENCY_HOST_ONBOARDING,
-      arguments: {
-        'fromAgencyOwner': true,
-        if (agencyCode.isNotEmpty) 'agencyCode': agencyCode,
-        if (agencyCode.isNotEmpty) 'lockAgencyCode': true,
-      },
-    );
-    if (added == true && !isClosed) {
-      await _fetchHosts();
-    }
+    // Add-host form is paused. Hosts are added from the User Portal.
+    // await _session?.ensureHydratedFromDashboard();
+    // if (isClosed) return;
+    //
+    // final agencyCode = _session?.agencyCode.value.trim() ?? '';
+    // final added = await Get.toNamed(
+    //   Routes.AGENCY_HOST_ONBOARDING,
+    //   arguments: {
+    //     'fromAgencyOwner': true,
+    //     if (agencyCode.isNotEmpty) 'agencyCode': agencyCode,
+    //     if (agencyCode.isNotEmpty) 'lockAgencyCode': true,
+    //   },
+    // );
+    // if (added == true && !isClosed) {
+    //   await _fetchHosts();
+    // }
+    return;
   }
 
   void onBackPressed() {

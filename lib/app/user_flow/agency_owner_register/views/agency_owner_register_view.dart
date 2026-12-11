@@ -28,6 +28,10 @@ class AgencyOwnerRegisterView extends GetView<AgencyOwnerRegisterController> {
         initialCode: controller.superAdminCodeController.text,
       );
     }
+    // Super Admin "Add Agency" form is paused. Agencies are added from
+    // the User Portal.
+    return const Scaffold(body: SizedBox.shrink());
+    /*
     return Scaffold(
       backgroundColor: kColorLavenderBg,
       appBar: const CommonAppBarWidget(
@@ -154,6 +158,7 @@ class AgencyOwnerRegisterView extends GetView<AgencyOwnerRegisterController> {
         ),
       ),
     );
+    */
   }
 
   Widget _formHeader() {

@@ -237,13 +237,16 @@ class SuperAdminHomeController extends GetxController {
   }
 
   /// Manual creation uses the authenticated super admin endpoint.
+  ///
+  /// Paused: agencies are added from the User Portal.
   Future<void> openCreateAgency() async {
-    await Get.toNamed(
-      Routes.AGENCY_OWNER_REGISTER,
-      arguments: {'fromSuperAdmin': true},
-    );
-    await loadAgencies(showLoader: false);
-    await loadDashboardStats(showLoader: false);
+    // await Get.toNamed(
+    //   Routes.AGENCY_OWNER_REGISTER,
+    //   arguments: {'fromSuperAdmin': true},
+    // );
+    // await loadAgencies(showLoader: false);
+    // await loadDashboardStats(showLoader: false);
+    return;
   }
 
   /// FAB → host onboarding (`POST /api/agency/host-onboarding`).

@@ -10,6 +10,7 @@ import 'package:qobo_one_live/services/chat/chat_session_service.dart';
 import 'package:qobo_one_live/services/firebase/fcm_token_sync_service.dart';
 import 'package:qobo_one_live/services/realtime/user_realtime_socket_service.dart';
 import 'package:qobo_one_live/services/pk/pk_v1_coordinator.dart';
+import 'package:qobo_one_live/services/realtime/portal_monitor_coordinator.dart';
 import 'package:qobo_one_live/utils/app_dialogs/common_app_dialog.dart';
 import 'package:qobo_one_live/utils/auth/role_home_route.dart';
 import 'package:qobo_one_live/utils/error_handler_utils.dart';
@@ -154,6 +155,7 @@ abstract final class AuthSessionHelper {
       unawaited(FcmTokenSyncService.ensureSynced());
       unawaited(UserRealtimeSocketService.ensureConnected());
       unawaited(PkV1Coordinator.ensureStarted());
+      unawaited(PortalMonitorCoordinator.ensureStarted());
       // Gift list is heavy. Fetch it once now, with no loader, so gift
       // panels can open from the saved copy.
       GiftCatalogStore.ensureRegistered().warmUp();

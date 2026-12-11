@@ -108,6 +108,18 @@ class UserRealtimeSocketService extends GetxController {
   /// `PK_SCORE_UPDATED`, `PK_RESULT`, ...). Callback receives (event, data).
   final _pkBattleV1Listeners =
       <void Function(String event, Map<String, dynamic> data)>{};
+
+  /// User Portal monitor / CS events (`room_seat_lock_updated`,
+  /// `room_closed`, `force_end_live`, `account_status_changed`).
+  final _portalMonitorListeners =
+      <void Function(String event, Map<String, dynamic> data)>{};
+
+  static const List<String> portalMonitorEvents = [
+    'room_seat_lock_updated',
+    'room_closed',
+    'force_end_live',
+    'account_status_changed',
+  ];
   String? _joinedPkId;
 
   /// All PK Battle v1 socket event names (server → client).
@@ -330,6 +342,10 @@ class UserRealtimeSocketService extends GetxController {
         socket.on(event, (raw) => _onPkV1Named(event, raw));
       }
 
+      for (final event in portalMonitorEvents) {
+        socket.on(event, (raw) => _onPortalMonitor(event, raw));
+      }
+
       socket.onDisconnect((_) {
         LoggerUtils.logInfo('RealtimeSocket: disconnected');
       });
@@ -495,6 +511,18 @@ class UserRealtimeSocketService extends GetxController {
     _pkBattleV1Listeners.remove(listener);
   }
 
+  void addPortalMonitorListener(
+    void Function(String event, Map<String, dynamic> data) listener,
+  ) {
+    _portalMonitorListeners.add(listener);
+  }
+
+  void removePortalMonitorListener(
+    void Function(String event, Map<String, dynamic> data) listener,
+  ) {
+    _portalMonitorListeners.remove(listener);
+  }
+
   /// Join a PK session channel so score/gift/result events reach this device.
   /// Per the spec both room and pk channels use `join_live_room`.
   Future<void> joinPkChannel(String pkId) async {
@@ -574,6 +602,9 @@ class UserRealtimeSocketService extends GetxController {
       socket.off('entry_effect');
       socket.off('user_entry');
       for (final event in pkV1Events) {
+        socket.off(event);
+      }
+      for (final event in portalMonitorEvents) {
         socket.off(event);
       }
       socket.dispose();
@@ -659,6 +690,13 @@ class UserRealtimeSocketService extends GetxController {
       } catch (e) {
         LoggerUtils.logWarning('RealtimeSocket: live listener error — $e');
       }
+    }
+  }
+
+  void _onPortalMonitor(String event, dynamic raw) {
+    final data = _asStringKeyedMap(raw);
+    for (final listener in List.of(_portalMonitorListeners)) {
+      listener(event, data);
     }
   }
 

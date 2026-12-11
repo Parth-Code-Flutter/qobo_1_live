@@ -749,6 +749,7 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
   int? _viewId;
   var _failed = false;
   var _playing = false;
+  var _playError = 0;
   Worker? _streamWorker;
   Worker? _playWorker;
 
@@ -770,8 +771,12 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
       _playWorker = ever(live.pkExpressPlayTick, (_) {
         if (!mounted) return;
         final playing = live.pkExpressStreamIsPlaying(widget.streamId);
-        if (playing != _playing) {
-          setState(() => _playing = playing);
+        final playError = live.pkExpressPlayError(widget.streamId);
+        if (playing != _playing || playError != _playError) {
+          setState(() {
+            _playing = playing;
+            _playError = playError;
+          });
         }
       });
     }
@@ -786,6 +791,7 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
       return;
     }
     _playing = false;
+    _playError = 0;
     final viewId = _viewId;
     if (viewId != null) unawaited(_attach(viewId));
   }
@@ -824,8 +830,8 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
     var roomId = '';
     if (Get.isRegistered<LiveBroadcastController>()) {
       final live = Get.find<LiveBroadcastController>();
-      // Play the opponent from the room they publish in. Do not loginRoom
-      // there — a second login drops this live and the local camera.
+      // Play the opponent by stream id from the room we are already in.
+      // Do not loginRoom theirs — a second login drops this live and camera.
       roomId = live.pkExpressRoomIdForStream(streamId);
       if (roomId.isEmpty) roomId = live.liveZegoRoomId.trim();
     }
@@ -888,6 +894,12 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
     if (_failed || _view == null) return widget.fallback;
     // The canvas is the remote video. Covering it until a callback kept the
     // profile photo on screen after the opponent's camera had started.
-    return ColoredBox(color: const Color(0xFF120B1C), child: _view!);
+    final video = ColoredBox(color: const Color(0xFF120B1C), child: _view!);
+    // Zego could not play the other host's stream: show their photo, not a
+    // black pane. It is replaced as soon as the stream plays.
+    if (!widget.localPublisher && !_playing && _playError != 0) {
+      return Stack(fit: StackFit.expand, children: [video, widget.fallback]);
+    }
+    return video;
   }
 }

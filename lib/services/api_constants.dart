@@ -883,6 +883,9 @@ class SupportEndpoints {
   /// POST /api/support/ticket
   static const String ticket = '/api/support/ticket';
 
+  /// POST /api/support/ticket-public — unban appeal with no auth token.
+  static const String ticketPublic = '/api/support/ticket-public';
+
   /// GET /api/support/tickets
   static const String tickets = '/api/support/tickets';
 
