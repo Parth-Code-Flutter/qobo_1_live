@@ -1060,14 +1060,19 @@ class PkV1Controller extends GetxController {
       remainingSeconds: remainingSeconds.value,
       clockHasRun: _clockHasRun,
       alreadyHandled: _earlyFinishTriggered || _resultHandled,
-      earlyFinishBufferSec: 0,
+      // Reveal the winner early only once the fight is on; the starting
+      // countdown still finishes at 00:00.
+      earlyFinishBufferSec: stage.value == PkArenaStage.battling
+          ? pkWinnerRevealLeadSec(s?.durationSec ?? 0)
+          : 0,
     )) {
       _beginEarlyFinish();
     }
   }
 
-  /// Client-side early close: lock interactions + show winner without waiting
-  /// for the final 5 seconds of the server timer. Does not leave the live room.
+  /// Client-side early close: lock interactions + show the winner
+  /// [pkWinnerRevealLeadSec] before the server timer ends. Does not leave the
+  /// live room.
   void _beginEarlyFinish() {
     if (_earlyFinishTriggered || _resultHandled) return;
     _earlyFinishTriggered = true;
