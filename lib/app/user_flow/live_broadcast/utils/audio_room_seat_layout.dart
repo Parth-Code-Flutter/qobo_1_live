@@ -1,6 +1,6 @@
 /// Responsive audio-room seat cell sizing.
 ///
-/// Keeps the 3-column grid from overflowing on small phones while still
+/// Keeps the 4-column grid from overflowing on small phones while still
 /// looking proportional on larger devices.
 class AudioRoomSeatLayoutMetrics {
   const AudioRoomSeatLayoutMetrics({
@@ -29,38 +29,33 @@ class AudioRoomSeatLayoutMetrics {
   /// Column count for this metrics instance (audio defaults to [crossAxisCount]).
   final int columns;
 
-  /// Audio rooms always use a fixed 3-column circular seat grid.
-  static const crossAxisCount = 3;
+  /// Audio rooms use a fixed 4-column circular seat stage.
+  static const crossAxisCount = 4;
 
   factory AudioRoomSeatLayoutMetrics.fromWidth(
     double maxWidth, {
     required bool compact,
   }) {
-    final crossAxisSpacing = compact ? 4.0 : 8.0;
-    final mainAxisSpacing = compact ? 6.0 : 8.0;
+    final crossAxisSpacing = compact ? 0.0 : 2.0;
+    final mainAxisSpacing = compact ? 8.0 : 10.0;
     final usableWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : 360.0;
     final cellWidth =
         (usableWidth - crossAxisSpacing * (crossAxisCount - 1)) /
         crossAxisCount;
 
     // Keep frames proportional to cell width; cap so large phones stay neat.
-    final frameSize = (cellWidth * 0.82).clamp(compact ? 76.0 : 84.0, 108.0);
+    // The cell is the frame plus a 4 px margin, so nothing has to scale down.
+    final frameSize = (cellWidth - 4).clamp(compact ? 60.0 : 64.0, 96.0);
     final avatarSize = frameSize * (64 / 112);
-    final topInset = (frameSize * 0.12).clamp(8.0, 12.0);
-    final gapAfterFrame = compact ? 4.0 : 6.0;
-    // Name, role tag, diamond row, and a little text-metric padding.
-    final labelBlock = compact ? 16.0 : 18.0;
+    final topInset = (frameSize * 0.08).clamp(4.0, 8.0);
+    final gapAfterFrame = compact ? 2.0 : 4.0;
+    // Numbered name pill, then one row with the role tag and diamonds, plus
+    // a little text-metric padding.
+    final pillBlock = compact ? 20.0 : 21.0;
     final roleBlock = compact ? 20.0 : 22.0;
-    final diamondBlock = compact ? 18.0 : 20.0;
     const safety = 6.0;
     final mainAxisExtent =
-        topInset +
-        frameSize +
-        gapAfterFrame +
-        labelBlock +
-        roleBlock +
-        diamondBlock +
-        safety;
+        topInset + frameSize + gapAfterFrame + pillBlock + roleBlock + safety;
 
     return AudioRoomSeatLayoutMetrics(
       frameSize: frameSize,
@@ -70,7 +65,7 @@ class AudioRoomSeatLayoutMetrics {
       mainAxisExtent: mainAxisExtent,
       crossAxisSpacing: crossAxisSpacing,
       mainAxisSpacing: mainAxisSpacing,
-      badgeSize: compact ? 20.0 : 24.0,
+      badgeSize: compact ? 18.0 : 20.0,
       addButtonSize: compact ? 26.0 : 30.0,
       columns: crossAxisCount,
     );
@@ -104,9 +99,7 @@ class AudioRoomSeatLayoutMetrics {
     final columns = _videoColumnsForSeatCount(count);
     final rows = (count / columns).ceil().clamp(1, 8);
     // Tighter gaps on dense grids so each tile keeps more usable space.
-    final gap = columns >= 4
-        ? (compact ? 4.0 : 5.0)
-        : (compact ? 5.0 : 7.0);
+    final gap = columns >= 4 ? (compact ? 4.0 : 5.0) : (compact ? 5.0 : 7.0);
     final usableWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : 360.0;
     final cellWidth = (usableWidth - gap * (columns - 1)) / columns;
 
@@ -148,5 +141,5 @@ class AudioRoomSeatLayoutMetrics {
 
   /// Estimated content height for a fully populated seat cell.
   double get estimatedContentHeight =>
-      topInset + frameSize + gapAfterFrame + 18 + 18 + 20;
+      topInset + frameSize + gapAfterFrame + 18 + 3 + 18;
 }

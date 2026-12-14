@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,14 +48,15 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
   const AudioRoomStageOverlay({super.key});
 
   static const _ink = Color(0xFFFFFFFF);
-  static const _muted = Color(0xCCFFFFFF);
   static const _roomTop = Color(0xFF4A073F);
   static const _roomMid = Color(0xFF30105F);
   static const _roomBottom = Color(0xFF07103F);
   static const _seatGold = Color(0xFFFFA10A);
   static const _micStart = Color(0xFF2FE56E);
   static const _micEnd = Color(0xFF12B845);
-  static const _deepPurple = Color(0xFF3B0647);
+  static const _neonPink = Color(0xFFFF4FD8);
+  static const _neonViolet = Color(0xFF8B5CF6);
+  static const _neonCyan = Color(0xFF38E1FF);
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +86,24 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
               ),
             ),
           ),
+          // Soft neon glows give the plain room colour some depth.
+          const Positioned(
+            top: -120,
+            left: -90,
+            child: _GlowBlob(color: _neonPink, size: 320),
+          ),
+          const Positioned(
+            top: 220,
+            right: -130,
+            child: _GlowBlob(color: _neonViolet, size: 360),
+          ),
+          const Positioned(
+            bottom: -140,
+            left: -60,
+            child: _GlowBlob(color: _neonCyan, size: 300, opacity: 0.18),
+          ),
+          if (!controller.isVideoRoom)
+            const Positioned.fill(child: IgnorePointer(child: _StageSparkle())),
           // Video rooms only: deepen the stage behind rectangular tiles.
           if (controller.isVideoRoom)
             Positioned.fill(
@@ -107,11 +128,15 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
+                    // Light in the middle so the backdrop shows; darker at the
+                    // top and bottom so the header and chat stay readable.
                     colors: [
-                      Colors.black.withValues(alpha: 0.42),
-                      Colors.black.withValues(alpha: 0.55),
-                      Colors.black.withValues(alpha: 0.72),
+                      const Color(0xFF14051F).withValues(alpha: 0.62),
+                      const Color(0xFF14051F).withValues(alpha: 0.30),
+                      const Color(0xFF14051F).withValues(alpha: 0.38),
+                      const Color(0xFF07031A).withValues(alpha: 0.86),
                     ],
+                    stops: const [0, 0.30, 0.58, 1],
                   ),
                 ),
               ),
@@ -125,7 +150,7 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
                 // Keep audio padding identical to the previous working UI.
                 final side = isVideo
                     ? (compact ? 8.0 : 10.0)
-                    : (compact ? 10.0 : 12.0);
+                    : (compact ? 6.0 : 8.0);
                 final top = isVideo
                     ? (compact ? 8.0 : 10.0)
                     : (compact ? 12.0 : 14.0);
@@ -205,8 +230,8 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
                             ),
                             sliver: SliverList(
                               delegate: SliverChildListDelegate.fixed([
-                                _RoomHeader(compact: compact),
-                                SizedBox(height: gridGap),
+                                _AudioTopBar(compact: compact),
+                                SizedBox(height: compact ? 8 : 10),
                                 Obx(() {
                                   if (controller.isInRoomPkActive &&
                                       Get.isRegistered<PkV1Controller>()) {
@@ -225,7 +250,19 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
                                       ),
                                     );
                                   }
-                                  return _MemberGrid(compact: compact);
+                                  return Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      _AudioHeroRow(compact: compact),
+                                      SizedBox(height: compact ? 10 : 14),
+                                      _MemberGrid(
+                                        compact: compact,
+                                        hideSpotlightSeat: true,
+                                      ),
+                                    ],
+                                  );
                                 }),
                               ]),
                             ),
@@ -270,36 +307,11 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 10,
-          vertical: compact ? 8 : 10,
-        ),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1D222B).withValues(alpha: 0.96),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: kColorWhite.withValues(alpha: 0.08)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.28),
-              blurRadius: 18,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
+      child: Padding(
+        padding: EdgeInsets.only(top: 2, bottom: compact ? 2 : 4),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            // Hide Gift for hosts during PK — only viewers support a side.
-            Obx(() {
-              if (controller.isInRoomPkActive && controller.isHost.value) {
-                return const SizedBox.shrink();
-              }
-              return _GiftControlButton(
-                compact: compact,
-                coins: controller.diamondsBalance.value,
-                onTap: controller.openGiftsSheet,
-              );
-            }),
             _ControlButton(
               icon: Icons.auto_awesome_rounded,
               iconChild: DockSvgaIcon(
@@ -332,6 +344,18 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
               ),
               onTap: controller.openEmojiSheet,
             ),
+            // Hide Gift for hosts during PK — only viewers support a side.
+            Obx(() {
+              if (controller.isInRoomPkActive && controller.isHost.value) {
+                return const SizedBox.shrink();
+              }
+              return _GiftControlButton(
+                compact: compact,
+                hero: true,
+                coins: controller.diamondsBalance.value,
+                onTap: controller.openGiftsSheet,
+              );
+            }),
             _ControlButton(
               icon: Icons.sports_esports_rounded,
               iconChild: DockSvgaIcon(
@@ -371,11 +395,6 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
               icon: Icons.more_horiz_rounded,
               label: 'More',
               compact: compact,
-              accentGradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF8E8E9A), Color(0xFF4A4A58)],
-              ),
               onTap: () {
                 Get.bottomSheet(
                   RoomOptionsSheet(
@@ -399,8 +418,7 @@ class _AudioRoomChatFeed extends GetView<LiveBroadcastController> {
 
   final bool compact;
 
-  static const _bubbleColor = Color(0xB31A1030);
-  static const _giftBubbleColor = Color(0xCC4E2E90);
+  static const _bubbleColor = Color(0x7312071F);
 
   @override
   Widget build(BuildContext context) {
@@ -411,111 +429,225 @@ class _AudioRoomChatFeed extends GetView<LiveBroadcastController> {
           return Align(
             alignment: Alignment.bottomLeft,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: _bubbleColor,
                 borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: kColorWhite.withValues(alpha: 0.12)),
               ),
-              child: AppText(
-                text: controller.isZegoConnected.value
-                    ? 'Say hi to everyone...'
-                    : 'Connecting to room chat...',
-                fontSize: TextStyles.k12FontSize,
-                color: kColorWhite.withValues(alpha: 0.72),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    controller.isZegoConnected.value
+                        ? Icons.waving_hand_rounded
+                        : Icons.wifi_tethering_rounded,
+                    size: 14,
+                    color: const Color(0xFFFFC94D),
+                  ),
+                  const SizedBox(width: 6),
+                  AppText(
+                    text: controller.isZegoConnected.value
+                        ? 'Say hi to everyone...'
+                        : 'Connecting to room chat...',
+                    fontSize: TextStyles.k12FontSize,
+                    color: kColorWhite.withValues(alpha: 0.80),
+                  ),
+                ],
               ),
             ),
           );
         }
 
-        return ListView.separated(
-          reverse: true, // Newest message pinned at the bottom.
-          padding: const EdgeInsets.only(top: 10),
-          itemCount: controller.chatMessages.length,
-          separatorBuilder: (_, __) => Spacing.v6,
-          itemBuilder: (_, index) {
-            // List is reversed, so map back to the original order.
-            final actualIndex = controller.chatMessages.length - 1 - index;
-            final msg = controller.chatMessages[actualIndex];
-            final sender = msg['sender']?.toString() ?? '';
-            final text = msg['message']?.toString() ?? '';
-            final isSystem = msg['isSystem'] == true;
-            final isTranslated = msg['isTranslated'] == true;
-            final translation = msg['translation']?.toString() ?? '';
-            final displayMessage = isTranslated && translation.isNotEmpty
-                ? translation
-                : text;
+        // Older messages fade out at the top instead of being cut off.
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.transparent, Colors.white],
+            stops: [0, 0.22],
+          ).createShader(rect),
+          child: ListView.separated(
+            reverse: true, // Newest message pinned at the bottom.
+            padding: const EdgeInsets.only(top: 10),
+            itemCount: controller.chatMessages.length,
+            separatorBuilder: (_, __) => Spacing.v6,
+            itemBuilder: (_, index) {
+              // List is reversed, so map back to the original order.
+              final actualIndex = controller.chatMessages.length - 1 - index;
+              final msg = controller.chatMessages[actualIndex];
+              final sender = msg['sender']?.toString() ?? '';
+              final text = msg['message']?.toString() ?? '';
+              final isSystem = msg['isSystem'] == true;
+              final isTranslated = msg['isTranslated'] == true;
+              final translation = msg['translation']?.toString() ?? '';
+              final displayMessage = isTranslated && translation.isNotEmpty
+                  ? translation
+                  : text;
 
-            return Align(
-              alignment: Alignment.centerLeft,
-              child: GestureDetector(
-                onTap: isSystem
-                    ? null
-                    : () => controller.translateMessage(actualIndex),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isSystem ? _giftBubbleColor : _bubbleColor,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: msg['isSvip'] == true
-                          ? const Color(0xFFFFD700)
-                          : isSystem
-                          ? const Color(0xFF7D5BFF)
-                          : Colors.white.withValues(alpha: 0.12),
-                      width: msg['isSvip'] == true ? 1.4 : 1,
+              final isSvip = msg['isSvip'] == true;
+
+              // Gifts and room notices: a highlighted card.
+              if (isSystem) {
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      gradient: const LinearGradient(
+                        colors: [Color(0xD92A1450), Color(0xD94E2E90)],
+                      ),
+                      border: Border.all(
+                        color: const Color(0xFFFFC94D).withValues(alpha: 0.55),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(
+                            0xFFFFC94D,
+                          ).withValues(alpha: 0.18),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFFFD86B), Color(0xFFFF8F00)],
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.card_giftcard_rounded,
+                            size: 13,
+                            color: Color(0xFF3A1600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            displayMessage,
+                            style: const TextStyle(
+                              color: Color(0xFFFFE08A),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                );
+              }
+
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  onTap: () => controller.translateMessage(actualIndex),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (msg['isSvip'] == true) ...[
-                        const SvipBadgeChip(compact: true),
-                        const SizedBox(width: 6),
-                      ],
+                      Container(
+                        padding: const EdgeInsets.all(1.2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: isSvip
+                                ? const [Color(0xFFFFE08A), Color(0xFFFFA10A)]
+                                : const [
+                                    AudioRoomStageOverlay._neonPink,
+                                    AudioRoomStageOverlay._neonViolet,
+                                  ],
+                          ),
+                        ),
+                        child: AppUserAvatar(
+                          name: sender,
+                          size: 22,
+                          showFrame: false,
+                          fontSize: 9,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Flexible(
-                        child: RichText(
-                          text: TextSpan(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _bubbleColor,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(4),
+                              topRight: Radius.circular(14),
+                              bottomLeft: Radius.circular(14),
+                              bottomRight: Radius.circular(14),
+                            ),
+                            border: Border.all(
+                              color: isSvip
+                                  ? const Color(0xFFFFD700)
+                                  : Colors.white.withValues(alpha: 0.10),
+                              width: isSvip ? 1.4 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              TextSpan(
-                                text: isSystem ? '' : '$sender: ',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: sender == 'You'
-                                      ? const Color(0xFFFF8AC0)
-                                      : const Color(0xFFFF79B4),
-                                  fontSize: 13,
+                              if (isSvip) ...[
+                                const SvipBadgeChip(compact: true),
+                                const SizedBox(width: 6),
+                              ],
+                              Flexible(
+                                child: RichText(
+                                  text: TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '$sender: ',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: sender == 'You'
+                                              ? const Color(0xFF7FE7FF)
+                                              : const Color(0xFFFF8AD8),
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: displayMessage,
+                                        style: const TextStyle(
+                                          color: kColorWhite,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                              TextSpan(
-                                text: displayMessage,
-                                style: TextStyle(
-                                  color: isSystem
-                                      ? Colors.amberAccent
-                                      : kColorWhite,
-                                  fontSize: 13,
+                              if (translation.isNotEmpty) ...[
+                                Spacing.h6,
+                                Icon(
+                                  Icons.translate_rounded,
+                                  size: 12,
+                                  color: isTranslated
+                                      ? kColorPrimary
+                                      : Colors.white38,
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
                       ),
-                      if (!isSystem && translation.isNotEmpty) ...[
-                        Spacing.h6,
-                        Icon(
-                          Icons.translate_rounded,
-                          size: 12,
-                          color: isTranslated ? kColorPrimary : Colors.white38,
-                        ),
-                      ],
                     ],
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       }),
     );
@@ -533,41 +665,81 @@ class _AudioRoomChatInput extends GetView<LiveBroadcastController> {
     return Row(
       children: [
         Expanded(
-          child: AppTextField(
-            controller: controller.chatTextController,
-            hintText: 'Say something...',
-            fillColor: const Color(0xE61A1030),
-            inputBorderRadius: BorderRadius.circular(24),
-            borderColor: kColorWhite.withValues(alpha: 0.08),
-            padding: EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: compact ? 10 : 12,
+          child: _GlassPanel(
+            radius: 26,
+            tint: const Color(0x80140A26),
+            padding: const EdgeInsets.fromLTRB(14, 2, 4, 2),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 18,
+                  color: kColorWhite.withValues(alpha: 0.6),
+                ),
+                Expanded(
+                  child: AppTextField(
+                    controller: controller.chatTextController,
+                    hintText: 'Say something...',
+                    fillColor: Colors.transparent,
+                    inputBorderRadius: BorderRadius.circular(24),
+                    borderColor: Colors.transparent,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: compact ? 10 : 12,
+                    ),
+                    textStyle: TextStyles.kRegularPoppins(
+                      colors: kColorWhite,
+                      fontSize: 14,
+                    ),
+                    hintStyle: TextStyles.kRegularPoppins(
+                      colors: kColorWhite.withValues(alpha: 0.5),
+                      fontSize: 14,
+                    ),
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => controller.sendMessage(),
+                  ),
+                ),
+                IconButton(
+                  onPressed: controller.openEmojiSheet,
+                  tooltip: 'Emoji',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.emoji_emotions_outlined,
+                    size: 22,
+                    color: kColorWhite.withValues(alpha: 0.8),
+                  ),
+                ),
+              ],
             ),
-            textStyle: TextStyles.kRegularPoppins(
-              colors: kColorWhite,
-              fontSize: 14,
-            ),
-            hintStyle: TextStyles.kRegularPoppins(
-              colors: kColorWhite.withValues(alpha: 0.5),
-              fontSize: 14,
-            ),
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => controller.sendMessage(),
           ),
         ),
-        Spacing.h8,
+        const SizedBox(width: 8),
         InkWell(
           onTap: controller.sendMessage,
-          borderRadius: BorderRadius.circular(24),
+          customBorder: const CircleBorder(),
           child: Container(
-            width: compact ? 42 : 46,
-            height: compact ? 42 : 46,
+            width: compact ? 44 : 48,
+            height: compact ? 44 : 48,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: const LinearGradient(
-                colors: [kColorProfileFeatureBlue, kColorPrimary],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  AudioRoomStageOverlay._neonCyan,
+                  AudioRoomStageOverlay._neonViolet,
+                  AudioRoomStageOverlay._neonPink,
+                ],
               ),
-              border: Border.all(color: kColorWhite.withValues(alpha: 0.12)),
+              border: Border.all(color: kColorWhite.withValues(alpha: 0.35)),
+              boxShadow: [
+                BoxShadow(
+                  color: AudioRoomStageOverlay._neonViolet.withValues(
+                    alpha: 0.6,
+                  ),
+                  blurRadius: 14,
+                ),
+              ],
             ),
             child: const Icon(Icons.send_rounded, color: kColorWhite, size: 20),
           ),
@@ -577,6 +749,51 @@ class _AudioRoomChatInput extends GetView<LiveBroadcastController> {
   }
 }
 
+/// Glowing ring button used across the room action dock.
+class _DockOrb extends StatelessWidget {
+  const _DockOrb({required this.size, required this.ring, required this.child});
+
+  final double size;
+  final List<Color> ring;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: ring,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: ring.first.withValues(alpha: 0.50),
+            blurRadius: 14,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              ring.first.withValues(alpha: 0.38),
+              const Color(0xFF160A26),
+            ],
+            radius: 0.85,
+          ),
+        ),
+        child: Center(child: child),
+      ),
+    );
+  }
+}
 
 class _ControlButton extends StatelessWidget {
   const _ControlButton({
@@ -593,56 +810,47 @@ class _ControlButton extends StatelessWidget {
   final String label;
   final bool compact;
   final VoidCallback? onTap;
-  final Gradient? accentGradient;
+  final LinearGradient? accentGradient;
 
   @override
   Widget build(BuildContext context) {
-    final size = compact ? 40.0 : 46.0;
+    final size = compact ? 44.0 : 48.0;
+    final ring =
+        accentGradient?.colors ??
+        [
+          kColorWhite.withValues(alpha: 0.45),
+          kColorWhite.withValues(alpha: 0.12),
+        ];
     return Expanded(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 1 : 3),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: size,
-                  height: size,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: accentGradient,
-                    color: accentGradient != null
-                        ? null
-                        : kColorWhite.withValues(alpha: 0.12),
-                    border: Border.all(
-                      color: kColorWhite.withValues(alpha: 0.08),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _DockOrb(
+                size: size,
+                ring: ring,
+                child:
+                    iconChild ??
+                    Icon(
+                      icon,
+                      size: compact ? 20 : 22,
+                      color: kColorWhite.withValues(alpha: 0.92),
                     ),
-                  ),
-                  child: iconChild != null
-                      ? Center(child: iconChild)
-                      : Icon(
-                          icon,
-                          size: compact ? 19 : 22,
-                          color: accentGradient != null
-                              ? kColorWhite
-                              : kColorWhite.withValues(alpha: 0.88),
-                        ),
-                ),
-                Spacing.v4,
-                AppText(
-                  text: label,
-                  fontSize: compact ? 8 : 9,
-                  color: kColorWhite.withValues(alpha: 0.78),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  align: TextAlign.center,
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 5),
+              MediumText(
+                text: label,
+                fontSize: compact ? 9 : 10,
+                color: kColorWhite.withValues(alpha: 0.85),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                align: TextAlign.center,
+              ),
+            ],
           ),
         ),
       ),
@@ -655,11 +863,15 @@ class _GiftControlButton extends StatelessWidget {
     required this.compact,
     required this.coins,
     required this.onTap,
+    this.hero = false,
   });
 
   final bool compact;
   final num coins;
   final VoidCallback onTap;
+
+  /// Big raised centre button of the dock.
+  final bool hero;
 
   @override
   Widget build(BuildContext context) {
@@ -667,92 +879,73 @@ class _GiftControlButton extends StatelessWidget {
         ? '${(coins / 1000).toStringAsFixed(coins >= 10000 ? 0 : 1)}K'
         : coins.toStringAsFixed(0);
     return Expanded(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 1 : 3),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: compact ? 40 : 46,
-                      height: compact ? 40 : 46,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _DockOrb(
+                    size: hero ? (compact ? 62 : 70) : (compact ? 46 : 52),
+                    ring: const [
+                      Color(0xFFFF7AB8),
+                      Color(0xFFFF3EA5),
+                      Color(0xFFB026FF),
+                    ],
+                    child: DockGiftIcon(
+                      size: hero ? (compact ? 46 : 52) : (compact ? 34 : 40),
+                    ),
+                  ),
+                  Positioned(
+                    right: -10,
+                    top: -6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1.5,
+                      ),
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFFFF7AB8),
-                            Color(0xFFFF3EA5),
-                            Color(0xFFE12BC5),
-                          ],
+                        color: const Color(0xFF1A0B2E),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: kColorWalletAmount.withValues(alpha: 0.7),
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(
-                              0xFFFF3EA5,
-                            ).withValues(alpha: 0.45),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.diamond_rounded,
+                            color: kColorWalletAmount,
+                            size: 10,
+                          ),
+                          const SizedBox(width: 2),
+                          SemiBoldText(
+                            text: label,
+                            fontSize: 9,
+                            color: kColorWhite,
                           ),
                         ],
                       ),
-                      child: DockGiftIcon(size: compact ? 34 : 40),
                     ),
-                    if (!compact)
-                      Positioned(
-                        right: -8,
-                        top: -6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF262D38),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: kColorWhite.withValues(alpha: 0.10),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.diamond_rounded,
-                                color: kColorWalletAmount,
-                                size: 10,
-                              ),
-                              const SizedBox(width: 2),
-                              SemiBoldText(
-                                text: label,
-                                fontSize: TextStyles.k10FontSize,
-                                color: kColorWhite,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                Spacing.v4,
-                AppText(
-                  text: 'Gift',
-                  fontSize: compact ? 8 : 9,
-                  color: kColorWhite.withValues(alpha: 0.78),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  align: TextAlign.center,
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              MediumText(
+                text: 'Gift',
+                fontSize: compact ? 9 : 10,
+                color: kColorWhite.withValues(alpha: 0.85),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                align: TextAlign.center,
+              ),
+            ],
           ),
         ),
       ),
@@ -773,22 +966,11 @@ class _RoomHeader extends GetView<LiveBroadcastController> {
           : 'Audio Room';
       final roomId = controller.roomId.value.trim();
 
-      return Container(
+      return _GlassPanel(
+        radius: 22,
         padding: EdgeInsets.symmetric(
           horizontal: compact ? 8 : 10,
           vertical: compact ? 8 : 10,
-        ),
-        decoration: BoxDecoration(
-          color: const Color(0xFF2A0737).withValues(alpha: 0.58),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: kColorWhite.withValues(alpha: 0.08)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.16),
-              blurRadius: 14,
-              offset: const Offset(0, 7),
-            ),
-          ],
         ),
         constraints: BoxConstraints(minHeight: compact ? 58 : 64),
         child: LayoutBuilder(
@@ -858,11 +1040,59 @@ class _RoomHeader extends GetView<LiveBroadcastController> {
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: _openHostProfileSheet,
-                  child: AppUserAvatar(
-                    name: controller.hostName.value,
-                    imageUrl: controller.hostAvatarUrl.value,
-                    size: dense ? 36 : 44,
-                    border: Border.all(color: kColorWhite, width: 1.5),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      // Neon ring around the host photo.
+                      Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const SweepGradient(
+                            colors: [
+                              AudioRoomStageOverlay._neonPink,
+                              AudioRoomStageOverlay._neonViolet,
+                              AudioRoomStageOverlay._neonCyan,
+                              AudioRoomStageOverlay._neonPink,
+                            ],
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AudioRoomStageOverlay._neonPink.withValues(
+                                alpha: 0.45,
+                              ),
+                              blurRadius: 12,
+                            ),
+                          ],
+                        ),
+                        child: AppUserAvatar(
+                          name: controller.hostName.value,
+                          imageUrl: controller.hostAvatarUrl.value,
+                          size: dense ? 34 : 42,
+                          border: Border.all(
+                            color: const Color(0xFF1A0B2E),
+                            width: 1.5,
+                          ),
+                        ),
+                      ),
+                      // Small "on air" dot.
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: dense ? 10 : 12,
+                          height: dense ? 10 : 12,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AudioRoomStageOverlay._micStart,
+                            border: Border.all(
+                              color: const Color(0xFF1A0B2E),
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 dense ? Spacing.h6 : Spacing.h10,
@@ -880,15 +1110,42 @@ class _RoomHeader extends GetView<LiveBroadcastController> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      Spacing.v2,
-                      AppText(
-                        text: 'Room Id : ${roomId.isEmpty ? '--' : roomId}',
-                        fontSize: dense
-                            ? TextStyles.k10FontSize
-                            : TextStyles.k12FontSize,
-                        color: kColorWhite.withValues(alpha: 0.82),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(6),
+                              gradient: const LinearGradient(
+                                colors: [
+                                  AudioRoomStageOverlay._neonPink,
+                                  AudioRoomStageOverlay._neonViolet,
+                                ],
+                              ),
+                            ),
+                            child: const SemiBoldText(
+                              text: 'ID',
+                              fontSize: 8,
+                              color: kColorWhite,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: AppText(
+                              text: roomId.isEmpty ? '--' : roomId,
+                              fontSize: dense
+                                  ? TextStyles.k10FontSize
+                                  : TextStyles.k12FontSize,
+                              color: kColorWhite.withValues(alpha: 0.72),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -915,45 +1172,56 @@ class _RoomHeader extends GetView<LiveBroadcastController> {
   }
 
   /// AppBar host avatar → same ornate seat profile sheet used for mic seats.
-  void _openHostProfileSheet() {
-    final hostSeat = _resolveHostSeatForProfile();
-    if (hostSeat == null) return;
+  void _openHostProfileSheet() => _openHostProfile(controller);
+}
 
-    Get.bottomSheet(
-      _AudioSeatActionsSheet(
-        seat: hostSeat,
-        // Profile view only (Message / Gift). Avoid host manage actions
-        // like Kick/Mute against the room host from the header entry.
-        isHostView: false,
-      ),
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.55),
-      isScrollControlled: true,
-    );
+/// The occupied seat the host sits on, shown in the audio spotlight.
+AudioRoomSeatModel? _spotlightHostSeat(LiveBroadcastController controller) {
+  for (final seat in controller.audioRoomSeats) {
+    if (seat.occupied && seat.isHost) return seat;
+  }
+  return null;
+}
+
+/// Host avatar → same ornate seat profile sheet used for mic seats.
+void _openHostProfile(LiveBroadcastController controller) {
+  final hostSeat = _resolveHostSeat(controller);
+  if (hostSeat == null) return;
+
+  Get.bottomSheet(
+    _AudioSeatActionsSheet(
+      seat: hostSeat,
+      // Profile view only (Message / Gift). Avoid host manage actions
+      // like Kick/Mute against the room host from the header entry.
+      isHostView: false,
+    ),
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+    isScrollControlled: true,
+  );
+}
+
+AudioRoomSeatModel? _resolveHostSeat(LiveBroadcastController controller) {
+  // Prefer the live seat model so diamonds / badges / frame match the grid.
+  for (final seat in controller.audioRoomSeats) {
+    if (seat.occupied && seat.isHost) return seat;
+  }
+  for (final seat in controller.audioRoomSeats) {
+    if (seat.occupied && seat.seatNo == 1) return seat;
   }
 
-  AudioRoomSeatModel? _resolveHostSeatForProfile() {
-    // Prefer the live seat model so diamonds / badges / frame match the grid.
-    for (final seat in controller.audioRoomSeats) {
-      if (seat.occupied && seat.isHost) return seat;
-    }
-    for (final seat in controller.audioRoomSeats) {
-      if (seat.occupied && seat.seatNo == 1) return seat;
-    }
+  final name = controller.hostName.value.trim();
+  final userId = controller.receiverId.value.trim();
+  if (name.isEmpty && userId.isEmpty) return null;
 
-    final name = controller.hostName.value.trim();
-    final userId = controller.receiverId.value.trim();
-    if (name.isEmpty && userId.isEmpty) return null;
-
-    return AudioRoomSeatModel(
-      seatNo: 1,
-      userId: userId,
-      name: name.isEmpty ? 'Host' : name,
-      avatarUrl: controller.hostAvatarUrl.value,
-      avatarFrameUrl: controller.hostAvatarFrameUrl.value,
-      role: 'host',
-    );
-  }
+  return AudioRoomSeatModel(
+    seatNo: 1,
+    userId: userId,
+    name: name.isEmpty ? 'Host' : name,
+    avatarUrl: controller.hostAvatarUrl.value,
+    avatarFrameUrl: controller.hostAvatarFrameUrl.value,
+    role: 'host',
+  );
 }
 
 /// Responsive seat-cell metrics so the audio grid fits any phone width
@@ -961,9 +1229,16 @@ class _RoomHeader extends GetView<LiveBroadcastController> {
 typedef _SeatLayoutMetrics = AudioRoomSeatLayoutMetrics;
 
 class _MemberGrid extends StatefulWidget {
-  const _MemberGrid({required this.compact, this.maxHeight});
+  const _MemberGrid({
+    required this.compact,
+    this.maxHeight,
+    this.hideSpotlightSeat = false,
+  });
 
   final bool compact;
+
+  /// Audio: the host's seat is shown in the big spotlight above the grid.
+  final bool hideSpotlightSeat;
 
   /// Video only: target height so tiles fill ~70%+ of the middle stage.
   final double? maxHeight;
@@ -979,13 +1254,19 @@ class _MemberGridState extends State<_MemberGrid> {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final seats = controller.audioRoomSeats.toList();
+      var seats = controller.audioRoomSeats.toList();
+      if (widget.hideSpotlightSeat) {
+        final spot = _spotlightHostSeat(controller);
+        if (spot != null) {
+          seats = seats.where((seat) => seat.seatNo != spot.seatNo).toList();
+        }
+      }
 
       return LayoutBuilder(
         builder: (context, constraints) {
           final isVideo = controller.isVideoRoom;
 
-          // Audio: restore fixed 3-column circular seats (previous working UI).
+          // Audio: fixed 4-column circular seat stage.
           // Video: equal rectangular tiles sized from seat count + stage height.
           final metrics = isVideo
               ? _SeatLayoutMetrics.videoFromWidth(
@@ -1785,6 +2066,9 @@ class _MemberSeat extends GetView<LiveBroadcastController> {
 
   @override
   Widget build(BuildContext context) {
+    final glow = seat.isHost
+        ? AudioRoomStageOverlay._seatGold
+        : AudioRoomStageOverlay._neonPink;
     return KeyedSubtree(
       key: controller.seatCoinFlyKeyFor(seat.userId),
       child: GestureDetector(
@@ -1792,111 +2076,155 @@ class _MemberSeat extends GetView<LiveBroadcastController> {
         onTap: () => _openSeatActions(context),
         child: _seatCellShell(
           child: SizedBox(
-            width: metrics.frameSize + metrics.badgeSize,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(height: metrics.topInset),
-                Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.center,
-                  children: [
-                    _PremiumAvatarFrame(
-                      name: seat.name,
-                      imageUrl: seat.avatarUrl,
-                      frameUrl: seat.avatarFrameUrl,
-                      muted: seat.isMuted,
-                      isHost: seat.isHost,
-                      seatNo: seat.seatNo,
-                      frameSize: metrics.frameSize,
-                      avatarSize: metrics.avatarSize,
-                    ),
-                    Positioned(
-                      left: -6,
-                      top: -6,
-                      child: _SeatBadge(
-                        number: seat.seatNo,
-                        size: metrics.badgeSize,
-                      ),
-                    ),
-                    Positioned(
-                      right: -6,
-                      bottom: -4,
-                      child: _MicBubble(muted: seat.isMuted, small: true),
-                    ),
-                    Obx(() {
-                      final emoji = controller.seatEmojiFor(seat.userId);
-                      if (emoji == null) return const SizedBox.shrink();
-                      return _SeatEmojiReaction(
-                        emoji: emoji,
-                        size: metrics.frameSize * 0.96,
-                      );
-                    }),
-                    if (seat.hasJoinableFollowerPk)
-                      Positioned(
-                        right: -8,
-                        top: -8,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => controller.joinFollowerPkFromSeat(seat),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFFFF3EA5), Color(0xFFFF8A2A)],
-                              ),
-                              border: Border.all(
-                                color: kColorWhite,
-                                width: 1.5,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(
-                                    0xFFFF3EA5,
-                                  ).withValues(alpha: 0.5),
-                                  blurRadius: 10,
+            width: metrics.frameSize + 4,
+            child: _SeatSpeaking(
+              userId: seat.userId,
+              muted: seat.isMuted,
+              builder: (speaking) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(height: metrics.topInset),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      // Soft halo; it brightens while this person talks.
+                      IgnorePointer(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 250),
+                          width: metrics.avatarSize * 1.3,
+                          height: metrics.avatarSize * 1.3,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: glow.withValues(
+                                  alpha: seat.isMuted
+                                      ? 0
+                                      : (speaking ? 0.70 : 0.30),
                                 ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.bolt_rounded,
-                              color: kColorWhite,
-                              size: 17,
-                            ),
+                                blurRadius: speaking ? 30 : 22,
+                                spreadRadius: speaking ? 4 : 1,
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                  ],
-                ),
-                SizedBox(height: metrics.gapAfterFrame),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: SemiBoldText(
-                    text: seat.name,
-                    fontSize: TextStyles.k10FontSize,
-                    color: kColorWhite,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    align: TextAlign.center,
+                      if (speaking)
+                        Positioned(
+                          left: -metrics.badgeSize * 0.35,
+                          child: _SoundBars(
+                            height: metrics.frameSize * 0.34,
+                            color: glow,
+                          ),
+                        ),
+                      if (speaking)
+                        Positioned(
+                          right: -metrics.badgeSize * 0.35,
+                          child: _SoundBars(
+                            height: metrics.frameSize * 0.34,
+                            color: glow,
+                            phase: 1.7,
+                          ),
+                        ),
+                      _PremiumAvatarFrame(
+                        name: seat.name,
+                        imageUrl: seat.avatarUrl,
+                        frameUrl: seat.avatarFrameUrl,
+                        muted: seat.isMuted,
+                        isHost: seat.isHost,
+                        seatNo: seat.seatNo,
+                        frameSize: metrics.frameSize,
+                        avatarSize: metrics.avatarSize,
+                      ),
+                      if (speaking)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: metrics.frameSize * 0.16,
+                          child: const Center(child: _SpeakingTag()),
+                        ),
+                      Positioned(
+                        right: 0,
+                        bottom: metrics.frameSize * 0.06,
+                        child: _MicBubble(muted: seat.isMuted, small: true),
+                      ),
+                      Obx(() {
+                        final emoji = controller.seatEmojiFor(seat.userId);
+                        if (emoji == null) return const SizedBox.shrink();
+                        return _SeatEmojiReaction(
+                          emoji: emoji,
+                          size: metrics.frameSize * 0.96,
+                        );
+                      }),
+                      if (seat.hasJoinableFollowerPk)
+                        Positioned(
+                          right: -6,
+                          top: -6,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                controller.joinFollowerPkFromSeat(seat),
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFFFF3EA5),
+                                    Color(0xFFFF8A2A),
+                                  ],
+                                ),
+                                border: Border.all(
+                                  color: kColorWhite,
+                                  width: 1.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(
+                                      0xFFFF3EA5,
+                                    ).withValues(alpha: 0.5),
+                                    blurRadius: 10,
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(
+                                Icons.bolt_rounded,
+                                color: kColorWhite,
+                                size: 16,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 2),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: FittedBox(
+                  SizedBox(height: metrics.gapAfterFrame),
+                  _SeatPill(
+                    text: '${seat.seatNo}. ${seat.name}',
+                    colors: seat.seatNo.isOdd
+                        ? const [Color(0xFFFF4FD8), Color(0xFFB026FF)]
+                        : const [Color(0xFF38A8FF), Color(0xFF5B3BFF)],
+                    maxWidth: metrics.frameSize + 4,
+                  ),
+                  const SizedBox(height: 3),
+                  FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: RoleBadge(
-                      role: seat.badgeRole,
-                      userId: seat.userId,
-                      useMyRole: controller.isHost.value && seat.isHost,
-                      compact: true,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        RoleBadge(
+                          role: seat.badgeRole,
+                          userId: seat.userId,
+                          useMyRole: controller.isHost.value && seat.isHost,
+                          compact: true,
+                        ),
+                        _SeatSessionCoinInline(seat: seat, compact: true),
+                      ],
                     ),
                   ),
-                ),
-                _SeatSessionCoinCount(seat: seat),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -3270,7 +3598,6 @@ class _AudioSeatFrame extends StatelessWidget {
     required this.child,
     this.frameUrl,
     this.muted = false,
-    this.locked = false,
     this.size = 112,
     this.contentSize,
   });
@@ -3284,7 +3611,6 @@ class _AudioSeatFrame extends StatelessWidget {
   final Widget child;
   final String? frameUrl;
   final bool muted;
-  final bool locked;
   final double size;
   final double? contentSize;
 
@@ -3296,8 +3622,8 @@ class _AudioSeatFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final opacity = muted || locked ? 0.64 : 1.0;
-    final innerSize = contentSize ?? (locked ? size * 0.52 : size * 0.57);
+    final opacity = muted ? 0.64 : 1.0;
+    final innerSize = contentSize ?? size * 0.57;
     final customFrame = frameUrl?.trim() ?? '';
     return Opacity(
       opacity: opacity,
@@ -3323,13 +3649,11 @@ class _AudioSeatFrame extends StatelessWidget {
               height: innerSize,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: locked
-                    ? const Color(0xFFDADADA)
-                    : const Color(0xFF2B0D48),
+                color: const Color(0xFF2B0D48),
                 boxShadow: [
                   BoxShadow(
                     color: (muted ? kColorHint : kColorPrimary).withValues(
-                      alpha: locked ? 0.08 : 0.20,
+                      alpha: 0.20,
                     ),
                     blurRadius: 16,
                     offset: const Offset(0, 8),
@@ -3340,49 +3664,6 @@ class _AudioSeatFrame extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _EmptySeatPlaceholder extends StatelessWidget {
-  const _EmptySeatPlaceholder({required this.seatNo});
-
-  final int seatNo;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            kColorWhite,
-            kColorWhite.withValues(alpha: 0.88),
-            kColorProfileChipPinkStart.withValues(alpha: 0.28),
-          ],
-        ),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Icon(
-            Icons.person_rounded,
-            color: AudioRoomStageOverlay._deepPurple.withValues(alpha: 0.36),
-            size: 38,
-          ),
-          Positioned(
-            right: 12,
-            bottom: 10,
-            child: Icon(
-              Icons.mic_rounded,
-              color: AudioRoomStageOverlay._deepPurple.withValues(alpha: 0.46),
-              size: 16,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -3401,7 +3682,7 @@ class _GridEmptySeat extends GetView<LiveBroadcastController> {
       onTap: () => _onEmptySeatTap(context),
       child: _seatCellShell(
         child: SizedBox(
-          width: metrics.frameSize + metrics.badgeSize,
+          width: metrics.frameSize + 4,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -3410,67 +3691,14 @@ class _GridEmptySeat extends GetView<LiveBroadcastController> {
                 clipBehavior: Clip.none,
                 alignment: Alignment.center,
                 children: [
-                  _AudioSeatFrame(
-                    assetPath: _AudioSeatFrame.assetForSeat(
-                      seatNo,
-                      isHost: false,
-                    ),
+                  _GlassSeatOrb(
                     size: metrics.frameSize,
-                    contentSize: metrics.avatarSize,
-                    child: _EmptySeatPlaceholder(seatNo: seatNo),
-                  ),
-                  Positioned(
-                    left: -6,
-                    top: -6,
-                    child: _SeatBadge(number: seatNo, size: metrics.badgeSize),
-                  ),
-                  Positioned(
-                    right: -4,
-                    bottom: -4,
-                    child: Container(
-                      width: metrics.addButtonSize,
-                      height: metrics.addButtonSize,
-                      decoration: BoxDecoration(
-                        color: kColorWhite,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: kColorPrimary.withValues(alpha: 0.12),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: kColorPrimary.withValues(alpha: 0.10),
-                            blurRadius: 8,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.add_rounded,
-                        color: AudioRoomStageOverlay._deepPurple,
-                        size: metrics.addButtonSize * 0.66,
-                      ),
-                    ),
+                    icon: Icons.mic_rounded,
                   ),
                 ],
               ),
               SizedBox(height: metrics.gapAfterFrame),
-              Obx(() {
-                final label =
-                    controller.isHost.value ||
-                        controller.canManageAudioRoomMembers
-                    ? 'Invite'
-                    : (controller.viewerSitsWithoutApproval
-                          ? 'Sit'
-                          : 'Request');
-                return SemiBoldText(
-                  text: label,
-                  fontSize: TextStyles.k10FontSize,
-                  color: AudioRoomStageOverlay._muted,
-                  align: TextAlign.center,
-                );
-              }),
-              // Spacer matching diamond row so empty/occupied cells stay aligned.
-              const SizedBox(height: 18),
+              _SeatPill(text: 'Seat $seatNo', maxWidth: metrics.frameSize + 4),
             ],
           ),
         ),
@@ -3602,101 +3830,38 @@ class _FloorAudienceBadge extends GetView<LiveBroadcastController> {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final users = controller.floorAudience;
-      final count = users.length;
-      final first = users.isEmpty ? null : users.first;
-      final size = compact ? 36.0 : 40.0;
-      final countLabel = count > 99 ? '99+' : '$count';
+      final count = controller.floorAudience.length;
+      final countLabel = count > 999
+          ? '${(count / 1000).toStringAsFixed(1)}K'
+          : '$count';
 
       return Material(
         color: Colors.transparent,
         child: InkWell(
           key: controller.floorAudienceBadgeKey,
           onTap: _openFloorAudienceListSheet,
-          customBorder: const CircleBorder(),
-          child: SizedBox(
-            width: size + 4,
-            height: size + 4,
-            child: Stack(
-              clipBehavior: Clip.none,
+          borderRadius: BorderRadius.circular(99),
+          child: Container(
+            height: compact ? 30 : 34,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(99),
+              color: Colors.black.withValues(alpha: 0.25),
+              border: Border.all(color: kColorWhite.withValues(alpha: 0.18)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Positioned(
-                  left: 0,
-                  top: 2,
-                  child: Container(
-                    width: size,
-                    height: size,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFFFF6AD5), Color(0xFF9B1FE8)],
-                      ),
-                      border: Border.all(
-                        color: kColorWhite.withValues(alpha: 0.35),
-                        width: 1.5,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(
-                            0xFFFF3EA5,
-                          ).withValues(alpha: 0.28),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    clipBehavior: Clip.none,
-                    child: first == null
-                        ? Icon(
-                            Icons.people_alt_rounded,
-                            color: kColorWhite,
-                            size: compact ? 16 : 18,
-                          )
-                        : FramedUserAvatar(
-                            name: first.name,
-                            imageUrl: first.avatarUrl,
-                            frameUrl: first.avatarFrameUrl,
-                            frameSeed: first.userId,
-                            size: (size - 6) / 1.34,
-                            fontSize: compact
-                                ? TextStyles.k8FontSize
-                                : TextStyles.k10FontSize,
-                          ),
-                  ),
+                Icon(
+                  Icons.people_alt_rounded,
+                  size: compact ? 14 : 15,
+                  color: const Color(0xFFFF8AD8),
                 ),
-                // Count chip overlaid on the avatar (bottom-right).
-                Positioned(
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    constraints: BoxConstraints(
-                      minWidth: compact ? 16 : 18,
-                      minHeight: compact ? 16 : 18,
-                    ),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: countLabel.length > 1 ? 4 : 0,
-                    ),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE11D48),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(color: kColorWhite, width: 1.2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
-                        ),
-                      ],
-                    ),
-                    child: SemiBoldText(
-                      text: countLabel,
-                      fontSize: compact ? 8 : 9,
-                      color: kColorWhite,
-                    ),
-                  ),
+                const SizedBox(width: 4),
+                SemiBoldText(
+                  text: countLabel,
+                  fontSize: compact ? 10 : 11,
+                  color: kColorWhite,
                 ),
               ],
             ),
@@ -4672,7 +4837,7 @@ class _LockedSeat extends StatelessWidget {
   Widget build(BuildContext context) {
     return _seatCellShell(
       child: SizedBox(
-        width: metrics.frameSize + metrics.badgeSize,
+        width: metrics.frameSize + 4,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -4681,34 +4846,19 @@ class _LockedSeat extends StatelessWidget {
               clipBehavior: Clip.none,
               alignment: Alignment.center,
               children: [
-                _AudioSeatFrame(
-                  assetPath: _AudioSeatFrame._empty,
-                  locked: true,
+                _GlassSeatOrb(
                   size: metrics.frameSize,
-                  contentSize: metrics.avatarSize * 0.9,
-                  child: Icon(
-                    Icons.lock_rounded,
-                    color: AudioRoomStageOverlay._deepPurple.withValues(
-                      alpha: 0.45,
-                    ),
-                    size: metrics.avatarSize * 0.45,
-                  ),
-                ),
-                Positioned(
-                  left: -6,
-                  top: -6,
-                  child: _SeatBadge(number: seatNo, size: metrics.badgeSize),
+                  icon: Icons.lock_rounded,
+                  locked: true,
                 ),
               ],
             ),
             SizedBox(height: metrics.gapAfterFrame),
-            const AppText(
-              text: 'Locked',
-              fontSize: TextStyles.k10FontSize,
-              color: AudioRoomStageOverlay._muted,
-              align: TextAlign.center,
+            _SeatPill(
+              text: 'Seat $seatNo',
+              maxWidth: metrics.frameSize + 4,
+              dim: true,
             ),
-            const _DiamondCount(value: 20),
           ],
         ),
       ),
@@ -4740,42 +4890,17 @@ class _CircleButton extends StatelessWidget {
         width: compact ? 40 : 44,
         height: compact ? 40 : 44,
         decoration: BoxDecoration(
-          color: filled
-              ? Colors.black.withValues(alpha: 0.24)
-              : Colors.black.withValues(alpha: 0.24),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: kColorWhite.withValues(alpha: 0.06)),
+          shape: BoxShape.circle,
+          color: iconColor == kColorWhite
+              ? kColorWhite.withValues(alpha: filled ? 0.12 : 0.08)
+              : iconColor.withValues(alpha: 0.16),
+          border: Border.all(
+            color: iconColor == kColorWhite
+                ? kColorWhite.withValues(alpha: 0.16)
+                : iconColor.withValues(alpha: 0.45),
+          ),
         ),
-        child: Icon(icon, color: iconColor, size: compact ? 22 : 24),
-      ),
-    );
-  }
-}
-
-class _SeatBadge extends StatelessWidget {
-  const _SeatBadge({required this.number, this.size = 24});
-
-  final int number;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: AudioRoomStageOverlay._seatGold,
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: kColorWhite.withValues(alpha: 0.82),
-          width: 1.2,
-        ),
-      ),
-      child: SemiBoldText(
-        text: '$number',
-        fontSize: size >= 22 ? 10 : 9,
-        color: kColorWhite,
+        child: Icon(icon, color: iconColor, size: compact ? 18 : 20),
       ),
     );
   }
@@ -4789,12 +4914,13 @@ class _MicBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = small ? 34.0 : 38.0;
+    final size = small ? 22.0 : 30.0;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: muted ? const Color(0xFF6B6470) : null,
+        shape: BoxShape.circle,
+        color: muted ? const Color(0xFF2E2238) : null,
         gradient: muted
             ? null
             : const LinearGradient(
@@ -4805,24 +4931,177 @@ class _MicBubble extends StatelessWidget {
                   AudioRoomStageOverlay._micEnd,
                 ],
               ),
-        shape: BoxShape.circle,
-        border: Border.all(color: kColorWhite, width: 2),
+        border: Border.all(color: const Color(0xFF1A0B2E), width: 2),
         boxShadow: muted
             ? null
             : [
                 BoxShadow(
                   color: AudioRoomStageOverlay._micStart.withValues(
-                    alpha: 0.22,
+                    alpha: 0.55,
                   ),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
+                  blurRadius: 8,
                 ),
               ],
       ),
       child: Icon(
         muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-        color: kColorWhite,
-        size: small ? 19 : 21,
+        color: muted ? const Color(0xFFFF6B8A) : kColorWhite,
+        size: small ? 12 : 16,
+      ),
+    );
+  }
+}
+
+/// Green "Speaking" tag laid over the bottom of a talking seat.
+class _SpeakingTag extends StatelessWidget {
+  const _SpeakingTag();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: const Color(0xE6120A1F),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: AudioRoomStageOverlay._micStart.withValues(alpha: 0.7),
+        ),
+      ),
+      child: const MediumText(
+        text: 'Speaking',
+        fontSize: 7,
+        color: AudioRoomStageOverlay._micStart,
+      ),
+    );
+  }
+}
+
+/// Tells [builder] whether the person on this seat is talking right now,
+/// from Zego's live sound level. Holds "speaking" briefly so it doesn't
+/// flicker between words.
+class _SeatSpeaking extends StatefulWidget {
+  const _SeatSpeaking({
+    required this.userId,
+    required this.muted,
+    required this.builder,
+  });
+
+  final String userId;
+  final bool muted;
+  final Widget Function(bool speaking) builder;
+
+  @override
+  State<_SeatSpeaking> createState() => _SeatSpeakingState();
+}
+
+class _SeatSpeakingState extends State<_SeatSpeaking> {
+  static const _threshold = 6.0;
+
+  StreamSubscription<double>? _levels;
+  Timer? _quiet;
+  var _speaking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(_SeatSpeaking oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userId != widget.userId) {
+      _levels?.cancel();
+      _levels = null;
+      _speaking = false;
+      _listen();
+    }
+  }
+
+  void _listen() {
+    final raw = widget.userId.trim();
+    if (raw.isEmpty) return;
+    try {
+      _levels = ZegoUIKit()
+          .getSoundLevelStream(ZegoLiveIdUtils.sanitizeUserId(raw))
+          .listen(_onLevel);
+    } catch (_) {}
+  }
+
+  void _onLevel(double level) {
+    if (widget.muted || level < _threshold) return;
+    _quiet?.cancel();
+    _quiet = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _speaking = false);
+    });
+    if (!_speaking && mounted) setState(() => _speaking = true);
+  }
+
+  @override
+  void dispose() {
+    _levels?.cancel();
+    _quiet?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(_speaking && !widget.muted);
+  }
+}
+
+/// Bouncing equaliser bars beside a talking seat.
+class _SoundBars extends StatefulWidget {
+  const _SoundBars({required this.height, required this.color, this.phase = 0});
+
+  final double height;
+  final Color color;
+  final double phase;
+
+  @override
+  State<_SoundBars> createState() => _SoundBarsState();
+}
+
+class _SoundBarsState extends State<_SoundBars>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _wave.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: SizedBox(
+        height: widget.height,
+        child: AnimatedBuilder(
+          animation: _wave,
+          builder: (context, _) {
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: List.generate(4, (i) {
+                final t = _wave.value * 2 * math.pi + i * 1.3 + widget.phase;
+                final level = (math.sin(t) + 1) / 2;
+                return Container(
+                  width: 2.4,
+                  height: widget.height * (0.25 + 0.75 * level),
+                  margin: const EdgeInsets.symmetric(horizontal: 0.8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(2),
+                    color: widget.color.withValues(alpha: 0.55 + 0.45 * level),
+                  ),
+                );
+              }),
+            );
+          },
+        ),
       ),
     );
   }
@@ -4884,26 +5163,812 @@ class _DiamondCount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(top: 2),
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: kColorWhite.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-      ),
+    final label = value >= 1000
+        ? '${(value / 1000).toStringAsFixed(value >= 10000 ? 0 : 1)}K'
+        : '$value';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           const Icon(
             Icons.diamond_rounded,
-            size: 13,
+            size: 11,
             color: AudioRoomStageOverlay._seatGold,
           ),
-          Spacing.h4,
-          AppText(text: '$value', fontSize: 9, color: kColorWhite),
+          const SizedBox(width: 3),
+          MediumText(text: label, fontSize: 9, color: const Color(0xFFFFD86B)),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Room chrome: frosted glass panels, neon glows and the audio seat stage.
+// ---------------------------------------------------------------------------
+
+/// Frosted glass card with a soft light edge, used by the header, chat input
+/// and control dock.
+class _GlassPanel extends StatelessWidget {
+  const _GlassPanel({
+    required this.child,
+    this.radius = 22,
+    this.padding = EdgeInsets.zero,
+    this.tint = const Color(0x4D1A0B2E),
+    this.constraints,
+  });
+
+  final Widget child;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+  final Color tint;
+  final BoxConstraints? constraints;
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = BorderRadius.circular(radius);
+    return Container(
+      constraints: constraints,
+      decoration: BoxDecoration(
+        borderRadius: shape,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.30),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: shape,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            constraints: constraints,
+            padding: padding,
+            decoration: BoxDecoration(
+              borderRadius: shape,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  kColorWhite.withValues(alpha: 0.16),
+                  tint,
+                  kColorWhite.withValues(alpha: 0.05),
+                ],
+                stops: const [0, 0.55, 1],
+              ),
+              border: Border.all(color: kColorWhite.withValues(alpha: 0.16)),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Large blurred colour orb painted behind the room.
+class _GlowBlob extends StatelessWidget {
+  const _GlowBlob({
+    required this.color,
+    required this.size,
+    this.opacity = 0.32,
+  });
+
+  final Color color;
+  final double size;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              color.withValues(alpha: opacity),
+              color.withValues(alpha: 0),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Glass stage that holds the audio seat grid, with an "On Mic" header.
+/// Round seat for an empty or locked mic seat.
+class _GlassSeatOrb extends StatelessWidget {
+  const _GlassSeatOrb({
+    required this.size,
+    required this.icon,
+    this.locked = false,
+  });
+
+  final double size;
+  final IconData icon;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context) {
+    final orb = size * 0.86;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Center(
+        child: Container(
+          width: orb,
+          height: orb,
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: locked
+                  ? [
+                      kColorWhite.withValues(alpha: 0.22),
+                      kColorWhite.withValues(alpha: 0.06),
+                    ]
+                  : const [
+                      Color(0xFF7FE7FF),
+                      AudioRoomStageOverlay._neonViolet,
+                      Color(0xFFFF6AD5),
+                    ],
+            ),
+            boxShadow: locked
+                ? null
+                : [
+                    BoxShadow(
+                      color: const Color(0xFF5B8CFF).withValues(alpha: 0.45),
+                      blurRadius: 14,
+                    ),
+                  ],
+          ),
+          child: Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                // See-through so the room backdrop shows behind open seats.
+                colors: locked
+                    ? [
+                        kColorWhite.withValues(alpha: 0.08),
+                        const Color(0xFF0A0612).withValues(alpha: 0.30),
+                      ]
+                    : [
+                        const Color(0xFF2A2F8F).withValues(alpha: 0.55),
+                        const Color(0xFF0C0A3A).withValues(alpha: 0.55),
+                      ],
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: orb * (locked ? 0.36 : 0.46),
+              color: locked
+                  ? const Color(0xFFE8B64C)
+                  : kColorWhite.withValues(alpha: 0.88),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Audio room "live stage" chrome: brand bar, room / earnings cards, host
+// spotlight, numbered seat pills and soft stage sparkles.
+// ---------------------------------------------------------------------------
+
+/// Top bar: back, "Qobo 1 Live · Audio Live Room", audience and end room.
+class _AudioTopBar extends GetView<LiveBroadcastController> {
+  const _AudioTopBar({required this.compact});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        _CircleButton(
+          icon: Icons.arrow_back_ios_new_rounded,
+          onTap: controller.leaveRoom,
+          compact: compact,
+          filled: false,
+        ),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ShaderMask(
+                      shaderCallback: (rect) => const LinearGradient(
+                        colors: [Color(0xFFFFFFFF), Color(0xFFFFE08A)],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ).createShader(rect),
+                      child: Text(
+                        'Qobo 1 Live',
+                        style:
+                            TextStyles.kBoldPoppins(
+                              colors: kColorWhite,
+                              fontSize: compact ? 20 : 23,
+                            ).copyWith(
+                              height: 1.1,
+                              shadows: [
+                                Shadow(
+                                  color: AudioRoomStageOverlay._neonPink
+                                      .withValues(alpha: 0.8),
+                                  blurRadius: 14,
+                                ),
+                              ],
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      size: compact ? 18 : 20,
+                      color: const Color(0xFFFF8AD8),
+                    ),
+                  ],
+                ),
+              ),
+              MediumText(
+                text: '— Audio Live Room —',
+                fontSize: compact ? 10 : 11,
+                color: kColorWhite.withValues(alpha: 0.85),
+              ),
+            ],
+          ),
+        ),
+        _FloorAudienceBadge(compact: compact),
+        Obx(() {
+          if (!controller.isHost.value) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: _CircleButton(
+              icon: Icons.power_settings_new_rounded,
+              onTap: controller.confirmEndRoom,
+              compact: compact,
+              iconColor: const Color(0xFFFF3B5C),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+}
+
+/// Room card + online pill | host spotlight | earnings + balance cards.
+class _AudioHeroRow extends GetView<LiveBroadcastController> {
+  const _AudioHeroRow({required this.compact});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final spotlight = compact ? 104.0 : 116.0;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Obx(() {
+                final title = controller.streamTitle.value.isNotEmpty
+                    ? controller.streamTitle.value
+                    : 'Audio Room';
+                final roomId = controller.roomId.value.trim();
+                return _HeroCard(
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.mic_external_on_rounded,
+                        size: compact ? 16 : 18,
+                        color: kColorWhite,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SemiBoldText(
+                              text: title,
+                              fontSize: compact ? 11 : 12,
+                              color: kColorWhite,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            AppText(
+                              text: 'ID: ${roomId.isEmpty ? '--' : roomId}',
+                              fontSize: compact ? 9 : 10,
+                              color: kColorWhite.withValues(alpha: 0.75),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: 8),
+              Obx(() {
+                final seats = controller.audioRoomSeats;
+                final onMic = seats.where((seat) => seat.occupied).length;
+                return Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _HeroChip(
+                      leading: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AudioRoomStageOverlay._micStart,
+                        ),
+                      ),
+                      text: 'Online · ${controller.floorAudience.length}',
+                    ),
+                    _HeroChip(
+                      leading: const Icon(
+                        Icons.mic_rounded,
+                        size: 11,
+                        color: Color(0xFFFFD86B),
+                      ),
+                      text: 'On mic $onMic/${seats.length}',
+                    ),
+                  ],
+                );
+              }),
+            ],
+          ),
+        ),
+        SizedBox(
+          width: spotlight + 8,
+          child: _HostSpotlight(size: spotlight, compact: compact),
+        ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _HeroCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 16,
+                          color: Color(0xFFFFD54F),
+                        ),
+                        const SizedBox(width: 4),
+                        SemiBoldText(
+                          text: 'Earnings',
+                          fontSize: compact ? 10 : 11,
+                          color: kColorWhite,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Obx(
+                      () => SessionEarningsBadge(
+                        key: controller.sessionEarningsBadgeKey,
+                        tracker: controller.sessionEarnings,
+                        compact: true,
+                        maxWidth: 92,
+                        iconColor: const Color(0xFFFFA10A),
+                        onTap: controller.isHost.value
+                            ? controller.openSessionEarningsDialog
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Obx(() {
+                final coins = controller.diamondsBalance.value;
+                final label = coins >= 1000
+                    ? '${(coins / 1000).toStringAsFixed(coins >= 10000 ? 0 : 1)}K'
+                    : coins.toStringAsFixed(0);
+                return _HeroChip(
+                  leading: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: [Color(0xFFFFE08A), Color(0xFFFFA10A)],
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.diamond_rounded,
+                      size: 10,
+                      color: Color(0xFF7A3E00),
+                    ),
+                  ),
+                  text: label,
+                  bold: true,
+                );
+              }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeroCard extends StatelessWidget {
+  const _HeroCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            const Color(0xFF3B1E8C).withValues(alpha: 0.70),
+            const Color(0xFF16093A).withValues(alpha: 0.70),
+          ],
+        ),
+        border: Border.all(
+          color: AudioRoomStageOverlay._neonViolet.withValues(alpha: 0.75),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AudioRoomStageOverlay._neonViolet.withValues(alpha: 0.35),
+            blurRadius: 12,
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _HeroChip extends StatelessWidget {
+  const _HeroChip({
+    required this.leading,
+    required this.text,
+    this.bold = false,
+  });
+
+  final Widget leading;
+  final String text;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(99),
+        color: const Color(0xFF12082E).withValues(alpha: 0.65),
+        border: Border.all(color: kColorWhite.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          leading,
+          const SizedBox(width: 5),
+          SemiBoldText(
+            text: text,
+            fontSize: bold ? 12 : 10,
+            color: kColorWhite,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Big host seat at the top of the stage, with the gold "Host" plaque.
+class _HostSpotlight extends GetView<LiveBroadcastController> {
+  const _HostSpotlight({required this.size, required this.compact});
+
+  final double size;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final seat =
+          _spotlightHostSeat(controller) ?? _resolveHostSeat(controller);
+      final name = seat?.name ?? controller.hostName.value;
+      final avatarSize = size * (64 / 112);
+      final userId = seat?.userId ?? '';
+      final muted = seat?.isMuted ?? false;
+
+      Widget frame(bool speaking) {
+        return Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            // Stage light behind the host.
+            IgnorePointer(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                width: size * 1.15,
+                height: size * 1.15,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(
+                        0xFFFFD86B,
+                      ).withValues(alpha: speaking ? 0.55 : 0.32),
+                      const Color(0xFFFFD86B).withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (speaking)
+              Positioned(
+                left: -2,
+                child: _SoundBars(
+                  height: size * 0.3,
+                  color: AudioRoomStageOverlay._seatGold,
+                ),
+              ),
+            if (speaking)
+              Positioned(
+                right: -2,
+                child: _SoundBars(
+                  height: size * 0.3,
+                  color: AudioRoomStageOverlay._seatGold,
+                  phase: 1.7,
+                ),
+              ),
+            _PremiumAvatarFrame(
+              name: name,
+              imageUrl: seat?.avatarUrl ?? controller.hostAvatarUrl.value,
+              frameUrl:
+                  seat?.avatarFrameUrl ?? controller.hostAvatarFrameUrl.value,
+              muted: muted,
+              isHost: true,
+              seatNo: seat?.seatNo ?? 1,
+              frameSize: size,
+              avatarSize: avatarSize,
+            ),
+            if (seat != null && seat.occupied)
+              Positioned(
+                right: size * 0.08,
+                bottom: size * 0.16,
+                child: _MicBubble(muted: muted, small: compact),
+              ),
+            if (userId.isNotEmpty)
+              Obx(() {
+                final emoji = controller.seatEmojiFor(userId);
+                if (emoji == null) return const SizedBox.shrink();
+                return _SeatEmojiReaction(emoji: emoji, size: size * 0.9);
+              }),
+            Positioned(
+              bottom: -4,
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 12 : 16,
+                  vertical: compact ? 3 : 4,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(99),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFFFE27A), Color(0xFFFFB300)],
+                  ),
+                  border: Border.all(
+                    color: const Color(0xFFFFF4C2),
+                    width: 1.4,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFFFB300).withValues(alpha: 0.6),
+                      blurRadius: 12,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.mic_rounded,
+                      size: compact ? 13 : 15,
+                      color: const Color(0xFF3A1600),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      speaking ? 'Speaking' : 'Host',
+                      style: TextStyles.kBoldPoppins(
+                        colors: const Color(0xFF3A1600),
+                        fontSize: compact ? 12 : 14,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: size,
+            height: size + 4,
+            child: userId.isEmpty
+                ? frame(false)
+                : _SeatSpeaking(userId: userId, muted: muted, builder: frame),
+          ),
+          const SizedBox(height: 6),
+          SemiBoldText(
+            text: name.isEmpty ? 'Host' : name,
+            fontSize: compact ? 11 : 12,
+            color: kColorWhite,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            align: TextAlign.center,
+          ),
+          if (seat != null && seat.occupied) _SeatSessionCoinCount(seat: seat),
+        ],
+      );
+
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _openHostProfile(controller),
+        child: userId.isEmpty
+            ? content
+            : KeyedSubtree(
+                key: controller.seatCoinFlyKeyFor(userId),
+                child: content,
+              ),
+      );
+    });
+  }
+}
+
+/// Numbered gradient name plate under a seat ("1. Nimmi", "Seat 3").
+class _SeatPill extends StatelessWidget {
+  const _SeatPill({
+    required this.text,
+    required this.maxWidth,
+    this.colors,
+    this.dim = false,
+  });
+
+  final String text;
+  final double maxWidth;
+  final List<Color>? colors;
+  final bool dim;
+
+  @override
+  Widget build(BuildContext context) {
+    final filled = colors != null;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(99),
+          gradient: filled ? LinearGradient(colors: colors!) : null,
+          color: filled
+              ? null
+              : const Color(0xFF120A3A).withValues(alpha: 0.75),
+          border: Border.all(
+            color: filled
+                ? kColorWhite.withValues(alpha: 0.55)
+                : (dim
+                      ? kColorWhite.withValues(alpha: 0.18)
+                      : const Color(0xFF7C8CFF).withValues(alpha: 0.65)),
+          ),
+          boxShadow: filled
+              ? [
+                  BoxShadow(
+                    color: colors!.first.withValues(alpha: 0.45),
+                    blurRadius: 8,
+                  ),
+                ]
+              : null,
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyles.kSemiBoldPoppins(
+            colors: kColorWhite.withValues(alpha: dim ? 0.55 : 1),
+            fontSize: TextStyles.k10FontSize,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Faint music notes and sparkles scattered over the stage background.
+class _StageSparkle extends StatelessWidget {
+  const _StageSparkle();
+
+  static const _marks = <(double, double, IconData, double, Color)>[
+    (0.06, 0.20, Icons.music_note_rounded, 22, Color(0xFFFFD54F)),
+    (0.90, 0.13, Icons.music_note_rounded, 24, Color(0xFFFFD54F)),
+    (0.22, 0.24, Icons.music_note_rounded, 18, Color(0xFF7FE7FF)),
+    (0.78, 0.25, Icons.music_note_rounded, 18, Color(0xFF7FE7FF)),
+    (0.03, 0.42, Icons.auto_awesome, 14, Color(0xFFFFFFFF)),
+    (0.95, 0.38, Icons.auto_awesome, 16, Color(0xFFFFFFFF)),
+    (0.96, 0.60, Icons.music_note_rounded, 16, Color(0xFFFFD54F)),
+    (0.02, 0.66, Icons.auto_awesome, 12, Color(0xFFFFFFFF)),
+    (0.15, 0.08, Icons.auto_awesome, 12, Color(0xFFFFFFFF)),
+    (0.84, 0.05, Icons.auto_awesome, 12, Color(0xFFFFFFFF)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        return Stack(
+          children: [
+            // Spotlight beams fanning down from the top centre.
+            Positioned(
+              left: c.maxWidth * 0.5 - c.maxWidth * 0.7,
+              top: -c.maxWidth * 0.2,
+              width: c.maxWidth * 1.4,
+              height: c.maxWidth * 1.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0, -0.6),
+                    radius: 0.62,
+                    colors: [
+                      const Color(0xFF9D7BFF).withValues(alpha: 0.40),
+                      const Color(0xFF9D7BFF).withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            for (final m in _marks)
+              Positioned(
+                left: c.maxWidth * m.$1,
+                top: c.maxHeight * m.$2,
+                child: Icon(
+                  m.$3,
+                  size: m.$4,
+                  color: m.$5.withValues(alpha: 0.55),
+                  shadows: [
+                    Shadow(color: m.$5.withValues(alpha: 0.8), blurRadius: 10),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
