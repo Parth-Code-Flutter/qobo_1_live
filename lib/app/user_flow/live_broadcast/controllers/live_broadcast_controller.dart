@@ -25,6 +25,8 @@ import 'package:qobo_one_live/services/emojis/emoji_catalog_store.dart';
 import 'package:qobo_one_live/services/gifts/gift_catalog_store.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
 import 'package:qobo_one_live/services/pk/pk_v1_coordinator.dart';
+import 'package:qobo_one_live/services/pk/pk_invitation_inbox.dart';
+import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/services/realtime/user_realtime_socket_service.dart';
 import 'package:qobo_one_live/services/room/join_approval_service.dart';
 import 'package:qobo_one_live/services/session/session_earnings_tracker.dart';
@@ -241,6 +243,11 @@ class LiveBroadcastController extends GetxController {
   final Set<String> _promptedJoinRequestIds = <String>{};
   VoidCallback? _viewerCountListener;
   Worker? _pkActiveWorker;
+  Timer? _viewerPkPollTimer;
+  var _viewerPkPollInFlight = false;
+  var _viewerOpenedPk = false;
+  final PkRepo _viewerPkRepo = PkRepo();
+  final Set<String> _viewerSkippedPkIds = <String>{};
   var _exitReported = false;
   var _portalCloseStarted = false;
   var _portalSeatLockApplied = false;
@@ -328,6 +335,7 @@ class LiveBroadcastController extends GetxController {
         unawaited(leavePkBridgeRoom());
       }
     });
+    _startViewerPkWatch();
     // Host + audience both read the host session total for the AppBar pill.
     _startSessionEarningsPolling();
     if (isAudioVideoRoom) {
@@ -7777,6 +7785,79 @@ class LiveBroadcastController extends GetxController {
     }
   }
 
+  /// Audience side of a host PK.
+  ///
+  /// Only the two hosts get the invite, accept and RTC bridge events, so a
+  /// viewer's room never switched to the PK split and kept showing just its
+  /// own host. Viewers now look up the room's running PK every few seconds
+  /// and open it, which mounts both host panes and plays both cameras.
+  void _startViewerPkWatch() {
+    if (!(isLiveStreamingSession || isVideoRoom)) return;
+    _viewerPkPollTimer?.cancel();
+    _viewerPkPollTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_pollViewerPk()),
+    );
+    Future.delayed(const Duration(seconds: 1), () {
+      if (!isClosed) unawaited(_pollViewerPk());
+    });
+  }
+
+  /// Backend room ids a host uses for PK, most likely first.
+  List<String> get _viewerPkRoomIds {
+    final ids = <String>[];
+    for (final raw in [audioRoomApiId, roomId.value, liveStreamingApiId]) {
+      final id = raw.trim();
+      if (id.isNotEmpty && !ids.contains(id)) ids.add(id);
+    }
+    return ids;
+  }
+
+  Future<void> _pollViewerPk() async {
+    if (isClosed || isHost.value || _viewerPkPollInFlight) return;
+    if (isInRoomPkActive) return;
+    _viewerPkPollInFlight = true;
+    try {
+      for (final room in _viewerPkRoomIds) {
+        final body = await _viewerPkRepo.getActivePk(roomId: room);
+        if (isClosed || isHost.value || isInRoomPkActive) return;
+        final battleId = activeBattleIdFromRoomPk(body);
+        if (battleId.isEmpty) continue;
+        if (_viewerSkippedPkIds.contains(battleId)) return;
+        final pk = PkV1Coordinator.ensureController();
+        pk.bindLiveRoomContext(
+          roomId: room,
+          name: hostName.value,
+          avatar: hostAvatarUrl.value,
+        );
+        final opened = await pk.watchRoomBattle(battleId);
+        if (opened) {
+          _viewerOpenedPk = true;
+        } else {
+          // Ended or not started: do not fetch it again on every tick.
+          _viewerSkippedPkIds.add(battleId);
+        }
+        return;
+      }
+    } catch (e) {
+      debugPrint('Viewer PK lookup failed — $e');
+    } finally {
+      _viewerPkPollInFlight = false;
+    }
+  }
+
+  /// A viewer leaving mid-PK must not carry that battle into the next room.
+  void _closeViewerPk() {
+    _viewerPkPollTimer?.cancel();
+    _viewerPkPollTimer = null;
+    if (!_viewerOpenedPk || isHost.value) return;
+    _viewerOpenedPk = false;
+    if (!Get.isRegistered<PkV1Controller>()) return;
+    try {
+      Get.find<PkV1Controller>().clearEmbeddedBattle();
+    } catch (_) {}
+  }
+
   void joinFollowerPkFromSeat(AudioRoomSeatModel seat) {
     final battle = seat.pkBattle;
     final roomApiId = audioRoomApiId.trim();
@@ -8371,6 +8452,7 @@ class LiveBroadcastController extends GetxController {
     _luckySession?.dispose();
     _pkActiveWorker?.dispose();
     _pkActiveWorker = null;
+    _closeViewerPk();
     LuckyDemoCelebration.dismiss();
     LuckyGiftTrail.dismiss();
     CoinFlyOverlay.dismiss();

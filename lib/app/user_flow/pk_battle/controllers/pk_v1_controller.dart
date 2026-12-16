@@ -852,6 +852,36 @@ class PkV1Controller extends GetxController {
     await refreshSession(pkId);
   }
 
+  /// Viewer entry: shows a PK the room's host is already in.
+  ///
+  /// Audiences never get the invite or accept events, so the live room finds
+  /// the battle through the API and opens it here. Only a running battle is
+  /// shown; an ended one returns false so no old result pops up on join.
+  Future<bool> watchRoomBattle(String pkId) async {
+    final id = pkId.trim();
+    if (id.isEmpty) return false;
+    final current = session.value?.pkId ?? '';
+    if (current == id && embeddedInLiveRoom.value) return true;
+    final body = await _repo.getSession(pkId: id);
+    if (!PkV1Repo.isSuccess(body)) return false;
+    final pkSession = PkSession.fromJson(PkV1Repo.dataOf(body));
+    if (pkSession.pkId.isEmpty) return false;
+    switch (pkSession.status) {
+      case PkSessionStatus.ended:
+      case PkSessionStatus.cancelled:
+      case PkSessionStatus.expired:
+      case PkSessionStatus.idle:
+      case PkSessionStatus.pending:
+      case PkSessionStatus.matching:
+        return false;
+      default:
+        break;
+    }
+    LoggerUtils.logInfo('PkV1: viewer joined running PK ${pkSession.pkId}');
+    _applySession(pkSession);
+    return true;
+  }
+
   Future<void> refreshSession(String pkId) async {
     final body = await _repo.getSession(pkId: pkId);
     if (!PkV1Repo.isSuccess(body)) {
@@ -1172,7 +1202,12 @@ class PkV1Controller extends GetxController {
     if (s == null) return true;
     if (s.currentUserSide == PkBattleSide.a) return true;
     if (s.currentUserSide == PkBattleSide.b) return false;
-    return _idsMatch(s.sideA.hostId, selfUserId);
+    if (_idsMatch(s.sideA.hostId, selfUserId)) return true;
+    if (_idsMatch(s.sideB.hostId, selfUserId)) return false;
+    // A viewer is on the side of the room they are watching from.
+    final room = selfRoomId.trim();
+    if (room.isNotEmpty && s.sideB.roomId.trim() == room) return false;
+    return true;
   }
 
   bool get isSelfHost {
