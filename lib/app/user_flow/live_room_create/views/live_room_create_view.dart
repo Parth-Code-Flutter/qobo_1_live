@@ -37,12 +37,9 @@ class LiveRoomCreateView extends GetView<LiveRoomCreateController> {
           children: [
             Positioned.fill(
               child: hasPreview
-                  ? Image.network(
+                  ? _backgroundImage(
                       previewUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const ColoredBox(
-                        color: kColorLavenderBg,
-                      ),
+                      fallback: const ColoredBox(color: kColorLavenderBg),
                     )
                   : const ColoredBox(color: kColorLavenderBg),
             ),
@@ -471,82 +468,52 @@ class LiveRoomCreateView extends GetView<LiveRoomCreateController> {
     );
   }
 
-  /// Horizontal catalog from `GET /api/room/backgrounds`.
+  /// Horizontal background strip: our built-in theme first, then the
+  /// catalog from `GET /api/room/backgrounds`.
   Widget _backgroundBannerPicker() {
     return Obx(() {
       // Touch the selection obs first so Obx always rebuilds on tap.
       final selectedId = controller.selectedBackgroundId.value;
-
-      if (controller.isLoadingBackgrounds.value &&
-          controller.roomBackgrounds.isEmpty) {
-        return Container(
-          height: 118,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: LiveRoomUiColors.cardSurface.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppLightUi.border),
-          ),
-          child: const SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.2,
-              color: Color(0xFFFF4DC4),
-            ),
-          ),
-        );
-      }
-
-      final themes = controller.roomBackgrounds.toList();
-      if (themes.isEmpty) {
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-          decoration: BoxDecoration(
-            color: LiveRoomUiColors.cardSurface.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppLightUi.border),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.wallpaper_rounded,
-                color: AppLightUi.muted,
-                size: 22,
-              ),
-              Spacing.h10,
-              Expanded(
-                child: AppText(
-                  text: 'No room backgrounds available yet.',
-                  fontSize: TextStyles.k12FontSize,
-                  color: AppLightUi.subtitle,
-                ),
-              ),
-              GestureDetector(
-                onTap: controller.loadRoomBackgrounds,
-                child: const SemiBoldText(
-                  text: 'Retry',
-                  fontSize: TextStyles.k12FontSize,
-                  color: Color(0xFFFF9AD5),
-                ),
-              ),
-            ],
-          ),
-        );
-      }
+      final themes = <RoomBackgroundTheme>[
+        LiveRoomCreateController.themeBackground,
+        ...controller.roomBackgrounds,
+      ];
+      final loading =
+          controller.isLoadingBackgrounds.value &&
+          controller.roomBackgrounds.isEmpty;
 
       return SizedBox(
         height: 132,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           physics: const BouncingScrollPhysics(),
-          itemCount: themes.length,
+          itemCount: themes.length + (loading ? 1 : 0),
           separatorBuilder: (_, __) => Spacing.h10,
           itemBuilder: (context, index) {
+            if (index >= themes.length) {
+              return Container(
+                width: 112,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: LiveRoomUiColors.cardSurface.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppLightUi.border),
+                ),
+                child: const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Color(0xFFFF4DC4),
+                  ),
+                ),
+              );
+            }
             final theme = themes[index];
             return _backgroundTile(
               theme: theme,
-              selected: selectedId != null &&
+              selected:
+                  selectedId != null &&
                   selectedId.isNotEmpty &&
                   selectedId == theme.id,
             );
@@ -554,6 +521,22 @@ class LiveRoomCreateView extends GetView<LiveRoomCreateController> {
         ),
       );
     });
+  }
+
+  /// Bundled asset (our theme) or a catalog image from the API.
+  Widget _backgroundImage(String source, {required Widget fallback}) {
+    if (source.startsWith('assets/')) {
+      return Image.asset(
+        source,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    }
+    return Image.network(
+      source,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => fallback,
+    );
   }
 
   /// One selectable room-background thumbnail.
@@ -604,10 +587,9 @@ class LiveRoomCreateView extends GetView<LiveRoomCreateController> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.network(
+                _backgroundImage(
                   theme.imageUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => ColoredBox(
+                  fallback: ColoredBox(
                     color: LiveRoomUiColors.cardSurface,
                     child: Icon(
                       Icons.image_not_supported_outlined,
@@ -636,7 +618,8 @@ class LiveRoomCreateView extends GetView<LiveRoomCreateController> {
                     ),
                   ),
                 ),
-                if (theme.isDefault)
+                if (theme.isDefault ||
+                    theme.id == LiveRoomCreateController.themeBackgroundId)
                   Positioned(
                     top: 6,
                     left: 6,
@@ -649,8 +632,8 @@ class LiveRoomCreateView extends GetView<LiveRoomCreateController> {
                         color: Colors.black.withValues(alpha: 0.55),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const AppText(
-                        text: 'Default',
+                      child: AppText(
+                        text: theme.isDefault ? 'Default' : 'Our theme',
                         fontSize: 9,
                         color: kColorWhite,
                       ),

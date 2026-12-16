@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/models/room_background_theme.dart';
+import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
@@ -33,6 +34,26 @@ class LiveRoomCreateController extends GetxController {
   final isLoadingBackgrounds = false.obs;
   final selectedBackgroundId = RxnString();
   final selectedBackgroundImage = RxnString();
+
+  /// Local id for our built-in room theme. Never sent to the API: picking it
+  /// creates the room without a catalog background, so it keeps the theme.
+  static const themeBackgroundId = 'qobo_theme';
+
+  /// First tile in the background strip: the app's own theme image.
+  static const themeBackground = RoomBackgroundTheme(
+    id: themeBackgroundId,
+    name: 'Qobo Theme',
+    imageUrl: kImgBG,
+  );
+
+  bool get isThemeBackgroundSelected =>
+      selectedBackgroundId.value == themeBackgroundId;
+
+  /// Background id / image sent to the API (none for the built-in theme).
+  String? get _apiBackgroundId =>
+      isThemeBackgroundSelected ? null : selectedBackgroundId.value;
+  String? get _apiBackgroundImage =>
+      isThemeBackgroundSelected ? null : selectedBackgroundImage.value;
 
   static const categories = <String>[
     'Just Chat',
@@ -137,13 +158,19 @@ class LiveRoomCreateController extends GetxController {
           response?['data'] ?? response,
         );
         roomBackgrounds.assignAll(themes);
-        if (themes.isEmpty) return;
+        if (themes.isEmpty) {
+          if ((selectedBackgroundId.value ?? '').isEmpty) {
+            selectBackground(themeBackground);
+          }
+          return;
+        }
 
         final currentId = selectedBackgroundId.value;
         final stillValid =
             currentId != null &&
             currentId.isNotEmpty &&
-            themes.any((t) => t.id == currentId);
+            (currentId == themeBackgroundId ||
+                themes.any((t) => t.id == currentId));
         if (stillValid) return;
 
         final preferred = themes.firstWhere(
@@ -154,6 +181,10 @@ class LiveRoomCreateController extends GetxController {
       }
     } finally {
       isLoadingBackgrounds.value = false;
+      // No catalog (offline / API error): fall back to our theme.
+      if ((selectedBackgroundId.value ?? '').isEmpty) {
+        selectBackground(themeBackground);
+      }
     }
   }
 
@@ -277,8 +308,8 @@ class LiveRoomCreateController extends GetxController {
       country: selectedRegion.value,
       maxSeats: maxSeats,
       category: categories[selectedCategoryIndex.value],
-      backgroundId: selectedBackgroundId.value,
-      backgroundImage: selectedBackgroundImage.value,
+      backgroundId: _apiBackgroundId,
+      backgroundImage: _apiBackgroundImage,
       isPrivate: isPrivate.value,
       joinApprovalRequired: joinApprovalRequired.value,
     );
@@ -352,8 +383,8 @@ class LiveRoomCreateController extends GetxController {
         map['joinApprovalRequired'] ?? joinApprovalRequired.value;
     map['isPrivate'] = map['isPrivate'] ?? isPrivate.value;
 
-    final bgId = selectedBackgroundId.value?.trim();
-    final bgImage = selectedBackgroundImage.value?.trim();
+    final bgId = _apiBackgroundId?.trim();
+    final bgImage = _apiBackgroundImage?.trim();
     if (bgId != null && bgId.isNotEmpty) {
       map.putIfAbsent('backgroundId', () => bgId);
       map.putIfAbsent('background_id', () => bgId);
