@@ -486,10 +486,15 @@ class _ProfileTabViewState extends State<ProfileTabView> {
     );
   }
 
+  /// Agency and Host dashboards are hidden for now; only the Super Admin
+  /// dashboard is offered. Set to true to bring both tiles back.
+  static const bool _showAgencyAndHostDashboards = false;
+
   Widget _profileFeatureGrid({required bool onCover}) {
     final session = _resolveUserSession();
     final showSuperAdmin = session.showSuperAdminIcon;
-    final showAgency = session.showAgencyIcon;
+    final showAgency = _showAgencyAndHostDashboards && session.showAgencyIcon;
+    final showHost = _showAgencyAndHostDashboards && session.showHostIcon;
     final showCoinSeller = session.showCoinsSellerIcon;
 
     final features = <_ProfileFeatureItem>[
@@ -513,7 +518,7 @@ class _ProfileTabViewState extends State<ProfileTabView> {
           Color(0xFF6E4BFF),
           Color(0xFF00BCD4),
         ], onTap: _openAgencyFlow),
-      if (session.showHostIcon)
+      if (showHost)
         _ProfileFeatureItem('Host', kIconBadge, const [
           Color(0xFF00897B),
           Color(0xFF26C6DA),
