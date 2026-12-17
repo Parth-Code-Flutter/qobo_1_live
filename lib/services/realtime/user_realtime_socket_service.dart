@@ -120,6 +120,11 @@ class UserRealtimeSocketService extends GetxController {
     'force_end_live',
     'account_status_changed',
   ];
+
+  /// Per-seat voice-room lock/mute updates. Bulk locks use
+  /// [portalMonitorEvents] `room_seat_lock_updated`.
+  final _seatLockListeners =
+      <void Function(String event, Map<String, dynamic> data)>{};
   String? _joinedPkId;
 
   /// All PK Battle v1 socket event names (server → client).
@@ -345,6 +350,7 @@ class UserRealtimeSocketService extends GetxController {
       for (final event in portalMonitorEvents) {
         socket.on(event, (raw) => _onPortalMonitor(event, raw));
       }
+      socket.on('seat_updated', (raw) => _onSeatLock('seat_updated', raw));
 
       socket.onDisconnect((_) {
         LoggerUtils.logInfo('RealtimeSocket: disconnected');
@@ -523,6 +529,19 @@ class UserRealtimeSocketService extends GetxController {
     _portalMonitorListeners.remove(listener);
   }
 
+  /// Voice-room seat lock listeners. Removed when the room screen closes.
+  void addSeatLockListener(
+    void Function(String event, Map<String, dynamic> data) listener,
+  ) {
+    _seatLockListeners.add(listener);
+  }
+
+  void removeSeatLockListener(
+    void Function(String event, Map<String, dynamic> data) listener,
+  ) {
+    _seatLockListeners.remove(listener);
+  }
+
   /// Join a PK session channel so score/gift/result events reach this device.
   /// Per the spec both room and pk channels use `join_live_room`.
   Future<void> joinPkChannel(String pkId) async {
@@ -607,6 +626,7 @@ class UserRealtimeSocketService extends GetxController {
       for (final event in portalMonitorEvents) {
         socket.off(event);
       }
+      socket.off('seat_updated');
       socket.dispose();
     } catch (e) {
       LoggerUtils.logWarning('RealtimeSocket: disconnect error — $e');
@@ -696,6 +716,19 @@ class UserRealtimeSocketService extends GetxController {
   void _onPortalMonitor(String event, dynamic raw) {
     final data = _asStringKeyedMap(raw);
     for (final listener in List.of(_portalMonitorListeners)) {
+      listener(event, data);
+    }
+    if (event == 'room_seat_lock_updated') {
+      _dispatchSeatLock(event, data);
+    }
+  }
+
+  void _onSeatLock(String event, dynamic raw) {
+    _dispatchSeatLock(event, _asStringKeyedMap(raw));
+  }
+
+  void _dispatchSeatLock(String event, Map<String, dynamic> data) {
+    for (final listener in List.of(_seatLockListeners)) {
       listener(event, data);
     }
   }

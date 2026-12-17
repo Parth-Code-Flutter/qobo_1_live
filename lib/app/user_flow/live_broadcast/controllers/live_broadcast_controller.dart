@@ -65,6 +65,7 @@ import 'package:qobo_one_live/utils/zego_live_id_utils.dart';
 
 import '../models/audio_room_models.dart';
 import '../models/room_background_theme.dart';
+import '../utils/audio_seat_lock.dart';
 import '../utils/live_room_profile_utils.dart';
 import '../widgets/emoji_picker_bottom_sheet.dart';
 import '../widgets/gift_icon_widget.dart';
@@ -250,7 +251,6 @@ class LiveBroadcastController extends GetxController {
   final Set<String> _viewerSkippedPkIds = <String>{};
   var _exitReported = false;
   var _portalCloseStarted = false;
-  var _portalSeatLockApplied = false;
   var _portalLockAll = false;
   final Set<int> _portalLockedSeatNos = <int>{};
   var _hostEndConfirmed = false;
@@ -449,6 +449,7 @@ class LiveBroadcastController extends GetxController {
   void Function(Map<String, dynamic>)? _floorAudienceSocketListener;
   void Function(Map<String, dynamic>)? _userKickedSocketListener;
   void Function(String event, Map<String, dynamic> data)? _emojiSocketListener;
+  void Function(String event, Map<String, dynamic> data)? _seatLockSocketListener;
 
   void _startSeatRequestPolling() {
     if (!isHost.value) return;
@@ -1555,49 +1556,160 @@ class LiveBroadcastController extends GetxController {
     return seat.occupied && seat.userId.trim().isNotEmpty;
   }
 
-  void _setAudioRoomSeats(List<AudioRoomSeatModel> seats) {
+  void _setAudioRoomSeats(
+    List<AudioRoomSeatModel> seats, {
+    bool syncLocksFromSeats = true,
+  }) {
+    if (syncLocksFromSeats) {
+      for (final seat in seats) {
+        // Seat 1 is the host seat. A fetch cannot lock it.
+        if (seat.seatNo <= 1) continue;
+        if (seat.isLocked) {
+          _portalLockedSeatNos.add(seat.seatNo);
+        } else {
+          _portalLockedSeatNos.remove(seat.seatNo);
+        }
+      }
+    }
     final next = _withPortalSeatLocks(seats);
     audioRoomSeats.assignAll(next);
     _syncSeatSessionOccupants(next);
   }
 
-  /// Portal seat-lock snapshot. A later seats refresh keeps these locks.
+  /// Bulk lock from the app or the User Portal.
+  ///
+  /// Seats 2..N lock when [lockAll] is true or their number is listed.
+  /// Seat 1 stays open unless [lockAll] is true.
   void applyPortalSeatLocks({
     required bool lockAll,
     required List<int> lockedSeats,
   }) {
-    _portalSeatLockApplied = true;
     _portalLockAll = lockAll;
-    _portalLockedSeatNos
-      ..clear()
-      ..addAll(lockedSeats.where((seatNo) => seatNo > 0));
-    _setAudioRoomSeats(audioRoomSeats.toList());
+    _portalLockedSeatNos.clear();
+    if (lockAll) {
+      for (final seat in audioRoomSeats) {
+        if (seat.seatNo > 1) _portalLockedSeatNos.add(seat.seatNo);
+      }
+    } else {
+      _portalLockedSeatNos.addAll(lockedSeats.where((seatNo) => seatNo > 1));
+    }
+    _setAudioRoomSeats(audioRoomSeats.toList(), syncLocksFromSeats: false);
   }
 
-  List<AudioRoomSeatModel> _withPortalSeatLocks(List<AudioRoomSeatModel> seats) {
-    if (!_portalSeatLockApplied) return seats;
+  List<AudioRoomSeatModel> _withPortalSeatLocks(
+    List<AudioRoomSeatModel> seats,
+  ) {
     return seats
         .map((seat) {
-          final locked =
-              _portalLockAll || _portalLockedSeatNos.contains(seat.seatNo);
-          // Someone already on the mic stays visible. Joining that seat
-          // is still blocked until the portal unlocks it.
-          final showLocked = locked && !seat.occupied;
-          if (seat.isLocked == showLocked) return seat;
-          return seat.copyWith(isLocked: showLocked);
+          // lockAll only forces the host seat here. Guest locks live in
+          // the set, so a later unlock of one seat is not overwritten.
+          final locked = audioSeatIsLocked(
+            seatNo: seat.seatNo,
+            lockAll: seat.seatNo <= 1 && _portalLockAll,
+            lockedSeats: _portalLockedSeatNos,
+          );
+          if (seat.isLocked == locked) return seat;
+          return seat.copyWith(isLocked: locked);
         })
         .toList(growable: false);
   }
 
-  bool _isSeatLocked(int seatNo) {
-    if (_portalSeatLockApplied &&
-        (_portalLockAll || _portalLockedSeatNos.contains(seatNo))) {
-      return true;
-    }
+  /// True when this voice-room seat should show the lock and reject a sit.
+  bool isAudioSeatLocked(int seatNo) {
     for (final seat in audioRoomSeats) {
-      if (seat.seatNo == seatNo && seat.isLocked) return true;
+      if (seat.seatNo == seatNo) return seat.isLocked;
     }
-    return false;
+    return audioSeatIsLocked(
+      seatNo: seatNo,
+      lockAll: seatNo <= 1 && _portalLockAll,
+      lockedSeats: _portalLockedSeatNos,
+    );
+  }
+
+  bool _isSeatLocked(int seatNo) => isAudioSeatLocked(seatNo);
+
+  void showSeatLockedToast() {
+    _showRoomToast(
+      'Seat',
+      'This seat is locked by the host/admin',
+      isWarning: true,
+    );
+  }
+
+  /// Host or room admin locks or unlocks a guest mic. Seat 1 stays the host seat.
+  Future<void> setAudioSeatLocked({
+    required int seatNo,
+    required bool lock,
+  }) async {
+    if (!isAudioRoom || !canManageAudioRoomMembers) return;
+    if (seatNo <= 1) {
+      _showRoomToast(
+        'Seat',
+        'The host seat cannot be locked.',
+        isWarning: true,
+      );
+      return;
+    }
+    final response = await _roomRepo.micAction(
+      roomId: audioRoomApiId,
+      seatId: seatNo,
+      action: lock ? 'lock' : 'unlock',
+      isShowLoader: true,
+    );
+    if (_isApiSuccess(response)) {
+      await _applyMicActionSeatsResponse(response);
+      _showRoomToast(
+        'Seat',
+        lock ? 'Seat $seatNo locked.' : 'Seat $seatNo unlocked.',
+      );
+      return;
+    }
+    _showRoomApiError(
+      'Seat',
+      response,
+      lock ? 'Unable to lock this seat.' : 'Unable to unlock this seat.',
+    );
+  }
+
+  /// `seat_updated` for one mic. A null user clears the person on that seat.
+  void applySeatUpdated(Map<String, dynamic> seat) {
+    final seatNo = int.tryParse(
+          (seat['seatNo'] ?? seat['seatId'] ?? seat['seat_id'] ?? '')
+              .toString(),
+        ) ??
+        0;
+    if (seatNo <= 0) return;
+    final locked = seatNo > 1 && _socketFlag(seat['isLocked'] ?? seat['locked']);
+    final muted = _socketFlag(seat['isMuted'] ?? seat['muted']);
+    final userRaw = seat['userId'] ?? seat['user_id'];
+    final clearOccupant = userRaw == null || userRaw.toString().trim().isEmpty;
+    if (seatNo > 1) {
+      if (locked) {
+        _portalLockedSeatNos.add(seatNo);
+      } else {
+        _portalLockedSeatNos.remove(seatNo);
+      }
+    }
+    final next = audioRoomSeats
+        .map((item) {
+          if (item.seatNo != seatNo) return item;
+          if (clearOccupant) {
+            return AudioRoomSeatModel(
+              seatNo: item.seatNo,
+              isMuted: muted,
+              isLocked: locked,
+            );
+          }
+          return item.copyWith(isMuted: muted, isLocked: locked);
+        })
+        .toList(growable: false);
+    _setAudioRoomSeats(next, syncLocksFromSeats: false);
+  }
+
+  bool _socketFlag(dynamic value) {
+    if (value is bool) return value;
+    final text = value?.toString().trim().toLowerCase() ?? '';
+    return text == 'true' || text == '1';
   }
 
   /// True when a portal close/ban targets the room this screen is in.
@@ -6600,7 +6712,7 @@ class LiveBroadcastController extends GetxController {
     final apiRoomId = audioRoomApiId;
     if (apiRoomId.isEmpty || user.id.trim().isEmpty) return;
     if (_isSeatLocked(seatNo)) {
-      _showRoomToast('Seat', 'Seat $seatNo is locked.', isWarning: true);
+      showSeatLockedToast();
       return;
     }
 
@@ -6707,7 +6819,7 @@ class LiveBroadcastController extends GetxController {
     }
 
     if (_isSeatLocked(seatNo)) {
-      _showRoomToast('Seat', 'Seat $seatNo is locked.', isWarning: true);
+      if (!automatic) showSeatLockedToast();
       return;
     }
 
@@ -6863,9 +6975,7 @@ class LiveBroadcastController extends GetxController {
   }) async {
     if (seatNo <= 0) return false;
     if (_isSeatLocked(seatNo)) {
-      if (!automatic) {
-        _showRoomToast('Seat', 'Seat $seatNo is locked.', isWarning: true);
-      }
+      if (!automatic) showSeatLockedToast();
       return false;
     }
     final apiRoomId = audioRoomApiId.trim();
@@ -7203,6 +7313,49 @@ class LiveBroadcastController extends GetxController {
       _handleEmojiSocketEvent(event, data);
     };
 
+    if (isAudioRoom) {
+      _seatLockSocketListener = (event, data) {
+        if (_exitReported || !isAudioRoom) return;
+        final nested = data['data'];
+        final payload = nested is Map
+            ? <String, dynamic>{
+                ...data,
+                ...nested.map((key, value) => MapEntry(key.toString(), value)),
+              }
+            : data;
+        final eventRoom =
+            (payload['room_id'] ?? payload['roomId'])?.toString().trim() ?? '';
+        if (eventRoom.isNotEmpty && !matchesPortalRoom(eventRoom, null)) {
+          return;
+        }
+        if (event == 'seat_updated') {
+          final seat = payload['seat'];
+          if (seat is Map) {
+            applySeatUpdated(Map<String, dynamic>.from(seat));
+          }
+          return;
+        }
+        if (event == 'room_seat_lock_updated') {
+          final rawSeats = payload['lockedSeats'] ?? payload['locked_seats'];
+          final lockedSeats = <int>[];
+          if (rawSeats is List) {
+            for (final item in rawSeats) {
+              final seatNo = item is int
+                  ? item
+                  : int.tryParse(item.toString());
+              if (seatNo != null && seatNo > 0) lockedSeats.add(seatNo);
+            }
+          }
+          final lockAllRaw = payload['lockAll'] ?? payload['lock_all'];
+          applyPortalSeatLocks(
+            lockAll: lockAllRaw == true ||
+                lockAllRaw?.toString().toLowerCase() == 'true',
+            lockedSeats: lockedSeats,
+          );
+        }
+      };
+    }
+
     _userKickedSocketListener = (data) {
       if (isHost.value || _exitReported) return;
       final apiRoomId = audioRoomApiId.trim();
@@ -7262,6 +7415,10 @@ class LiveBroadcastController extends GetxController {
       if (emojiListener != null) {
         socket.addEmojiEventListener(emojiListener);
       }
+      final lockListener = _seatLockSocketListener;
+      if (lockListener != null) {
+        socket.addSeatLockListener(lockListener);
+      }
       await socket.joinRoomChannel(apiRoomId);
     }());
   }
@@ -7272,6 +7429,7 @@ class LiveBroadcastController extends GetxController {
       _floorAudienceSocketListener = null;
       _userKickedSocketListener = null;
       _emojiSocketListener = null;
+      _seatLockSocketListener = null;
       return;
     }
     final socket = Get.find<UserRealtimeSocketService>();
@@ -7279,6 +7437,7 @@ class LiveBroadcastController extends GetxController {
     final floorListener = _floorAudienceSocketListener;
     final kickListener = _userKickedSocketListener;
     final emojiListener = _emojiSocketListener;
+    final lockListener = _seatLockSocketListener;
     if (seatListener != null) {
       socket.removeSeatRequestListener(seatListener);
     }
@@ -7291,10 +7450,14 @@ class LiveBroadcastController extends GetxController {
     if (emojiListener != null) {
       socket.removeEmojiEventListener(emojiListener);
     }
+    if (lockListener != null) {
+      socket.removeSeatLockListener(lockListener);
+    }
     _seatRequestSocketListener = null;
     _floorAudienceSocketListener = null;
     _userKickedSocketListener = null;
     _emojiSocketListener = null;
+    _seatLockSocketListener = null;
   }
 
   Future<void> _runSeatAction({
@@ -7623,7 +7786,7 @@ class LiveBroadcastController extends GetxController {
       case 'SEAT_OCCUPIED':
         return 'That seat is already taken.';
       case 'SEAT_LOCKED':
-        return 'That seat is locked.';
+        return 'This seat is locked by the host/admin';
       case 'USER_NOT_ON_SEAT':
         return 'This user is not on that seat.';
       case 'USER_ALREADY_SEATED':
@@ -7638,6 +7801,9 @@ class LiveBroadcastController extends GetxController {
     }
 
     final message = response?['message']?.toString().trim();
+    if (message != null && message.toUpperCase().contains('SEAT_LOCKED')) {
+      return 'This seat is locked by the host/admin';
+    }
     if (message != null && message.toLowerCase().contains('immunity')) {
       final lower = message.toLowerCase();
       if (lower.contains('mute')) {
@@ -8468,6 +8634,8 @@ class LiveBroadcastController extends GetxController {
     _knownFloorAudienceIds.clear();
     _floorAudienceHydrated = false;
     _unbindSeatRequestSocket();
+    _portalLockAll = false;
+    _portalLockedSeatNos.clear();
     _unbindRoomBackgroundSocket();
     _vipEntrancePlayedUserIds.clear();
     _vipSeatEntranceBaselineReady = false;

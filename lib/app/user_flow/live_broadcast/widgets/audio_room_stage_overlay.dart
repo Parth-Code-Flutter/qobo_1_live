@@ -1299,7 +1299,7 @@ class _MemberGridState extends State<_MemberGrid> {
             itemBuilder: (context, index) {
               final seat = seats[index];
               if (isVideo) {
-                if (seat.isLocked) {
+                if (seat.isLocked && !seat.occupied) {
                   return _VideoLockedSeatTile(seatNo: seat.seatNo);
                 }
                 if (!seat.occupied) {
@@ -1311,7 +1311,9 @@ class _MemberGridState extends State<_MemberGrid> {
                 return _VideoOccupiedSeatTile(seat: seat);
               }
 
-              if (seat.isLocked) {
+              // Lock icon only on an empty locked mic. Someone already
+              // seated stays visible; joining is still blocked.
+              if (seat.isLocked && !seat.occupied) {
                 return _LockedSeat(seatNo: seat.seatNo, metrics: metrics);
               }
               if (!seat.occupied) {
@@ -2756,6 +2758,18 @@ class _AudioSeatActionsSheet extends GetView<LiveBroadcastController> {
             makeAdmin: !seat.isAdmin,
           ),
         ),
+        if (controller.isAudioRoom && seat.seatNo > 1)
+          _SeatActionData(
+            icon: seat.isLocked
+                ? Icons.lock_open_rounded
+                : Icons.lock_rounded,
+            label: seat.isLocked ? 'Unlock Seat' : 'Lock Seat',
+            accent: const Color(0xFFC9A7FF),
+            onTap: () => controller.setAudioSeatLocked(
+              seatNo: seat.seatNo,
+              lock: !seat.isLocked,
+            ),
+          ),
         _SeatActionData(
           icon: Icons.chat_bubble_outline_rounded,
           label: 'Message',
@@ -3789,6 +3803,37 @@ class _EmptySeatActionsSheet extends GetView<LiveBroadcastController> {
                 );
               },
             ),
+            if (controller.isAudioRoom && seatNo > 1)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  controller.isAudioSeatLocked(seatNo)
+                      ? Icons.lock_open_rounded
+                      : Icons.lock_rounded,
+                  color: const Color(0xFFC9A7FF),
+                ),
+                title: SemiBoldText(
+                  text: controller.isAudioSeatLocked(seatNo)
+                      ? 'Unlock Seat'
+                      : 'Lock Seat',
+                  fontSize: TextStyles.k14FontSize,
+                  color: kColorWhite,
+                ),
+                subtitle: AppText(
+                  text: controller.isAudioSeatLocked(seatNo)
+                      ? 'Open this mic so someone can sit'
+                      : 'Stop anyone from taking this mic',
+                  fontSize: TextStyles.k10FontSize,
+                  color: kColorWhite.withValues(alpha: 0.55),
+                ),
+                onTap: () {
+                  final lock = !controller.isAudioSeatLocked(seatNo);
+                  Get.back<void>();
+                  unawaited(
+                    controller.setAudioSeatLocked(seatNo: seatNo, lock: lock),
+                  );
+                },
+              ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(
@@ -4827,7 +4872,7 @@ class _InviteCandidatesSheetState extends State<_InviteCandidatesSheet> {
   }
 }
 
-class _LockedSeat extends StatelessWidget {
+class _LockedSeat extends GetView<LiveBroadcastController> {
   const _LockedSeat({required this.seatNo, required this.metrics});
 
   final int seatNo;
@@ -4835,33 +4880,52 @@ class _LockedSeat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _seatCellShell(
-      child: SizedBox(
-        width: metrics.frameSize + 4,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(height: metrics.topInset),
-            Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                _GlassSeatOrb(
-                  size: metrics.frameSize,
-                  icon: Icons.lock_rounded,
-                  locked: true,
-                ),
-              ],
-            ),
-            SizedBox(height: metrics.gapAfterFrame),
-            _SeatPill(
-              text: 'Seat $seatNo',
-              maxWidth: metrics.frameSize + 4,
-              dim: true,
-            ),
-          ],
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _onLockedSeatTap(),
+      child: _seatCellShell(
+        child: SizedBox(
+          width: metrics.frameSize + 4,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(height: metrics.topInset),
+              Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: [
+                  _GlassSeatOrb(
+                    size: metrics.frameSize,
+                    icon: Icons.lock_rounded,
+                    locked: true,
+                  ),
+                ],
+              ),
+              SizedBox(height: metrics.gapAfterFrame),
+              _SeatPill(
+                text: 'Seat $seatNo',
+                maxWidth: metrics.frameSize + 4,
+                dim: true,
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  /// Host and room admin get Unlock. Everyone else is told the seat is locked.
+  void _onLockedSeatTap() {
+    final isManager =
+        controller.isHost.value || controller.canManageAudioRoomMembers;
+    if (!isManager || seatNo <= 1) {
+      controller.showSeatLockedToast();
+      return;
+    }
+    Get.bottomSheet(
+      _EmptySeatActionsSheet(seatNo: seatNo),
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
     );
   }
 }
