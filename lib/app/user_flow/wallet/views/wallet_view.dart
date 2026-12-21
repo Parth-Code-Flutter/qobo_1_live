@@ -1125,13 +1125,14 @@ class _WalletViewState extends State<WalletView> {
                       ),
                     ),
                     Spacing.v16,
-                    _paymentMethodTile(
-                      logoIcon: Icons.credit_card_rounded,
-                      title: 'Razorpay',
-                      subtitle: 'UPI · Cards · NetBanking · Wallets',
-                      color: Colors.deepOrange,
-                      onTap: () => _submitPayment('Razorpay', plan),
-                    ),
+                    if (controller.razorpayConfigured.value)
+                      _paymentMethodTile(
+                        logoIcon: Icons.credit_card_rounded,
+                        title: 'Razorpay',
+                        subtitle: 'UPI · Cards · NetBanking · Wallets',
+                        color: Colors.deepOrange,
+                        onTap: () => _submitPayment('Razorpay', plan),
+                      ),
                     const Divider(color: AppLightUi.border, height: 16),
                     _paymentMethodTile(
                       logoIcon: Icons.account_balance_wallet_rounded,
@@ -1264,7 +1265,9 @@ class _WalletViewState extends State<WalletView> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Added ${plan.coinsLabel} to your account via $method.',
+                  controller.lastRazorpayCoins.value > 0
+                      ? 'Added ${controller.lastRazorpayCoins.value} Coins to your account via $method.'
+                      : 'Added ${plan.coinsLabel} to your account via $method.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: AppLightUi.body, fontSize: 13),
                 ),
@@ -1306,6 +1309,28 @@ class _WalletViewState extends State<WalletView> {
         snackPosition: SnackPosition.BOTTOM,
         backgroundColor: Colors.black87,
         colorText: kColorWhite,
+        duration: const Duration(seconds: 5),
+        mainButton: controller.pendingRazorpayOrderId.value.isEmpty
+            ? null
+            : TextButton(
+                onPressed: () async {
+                  Get.closeCurrentSnackbar();
+                  final paid = await controller.checkPendingRazorpayOrder();
+                  if (paid) {
+                    Get.snackbar(
+                      'Payment Successful',
+                      'Coins were added to your account.',
+                      snackPosition: SnackPosition.BOTTOM,
+                      backgroundColor: Colors.black87,
+                      colorText: kColorWhite,
+                    );
+                  }
+                },
+                child: const Text(
+                  'Check Status',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
       );
     }
   }
@@ -1352,30 +1377,60 @@ class _WalletViewState extends State<WalletView> {
         },
       );
     }
-    return Container(
+    return Obx(() {
+      final configured = controller.razorpayConfigured.value;
+      final pending = controller.pendingRazorpayOrderId.value.isNotEmpty;
+      return Container(
       decoration: AppLightUi.cardDecoration(radius: 18),
       child: Column(
         children: [
           _paymentMethodRow(
             mark: 'R',
             title: 'Razorpay',
-            subtitle: 'UPI, cards and wallets',
+            subtitle: configured
+                ? 'UPI, cards and wallets'
+                : 'Unavailable right now',
             accent: const Color(0xFFFF2E83),
-            onTap: () {
-              final plan = controller.selectedPackage;
-              if (plan != null) {
-                _openCheckoutBottomSheet(plan);
-                return;
-              }
-              Get.snackbar(
-                'Choose a package',
-                'Select a coin package, then pay with Razorpay.',
-                snackPosition: SnackPosition.BOTTOM,
-                backgroundColor: Colors.black87,
-                colorText: kColorWhite,
-              );
-            },
+            onTap: !configured
+                ? null
+                : () {
+                    final plan = controller.selectedPackage;
+                    if (plan != null) {
+                      _openCheckoutBottomSheet(plan);
+                      return;
+                    }
+                    Get.snackbar(
+                      'Choose a package',
+                      'Select a coin package, then pay with Razorpay.',
+                      snackPosition: SnackPosition.BOTTOM,
+                      backgroundColor: Colors.black87,
+                      colorText: kColorWhite,
+                    );
+                  },
           ),
+          if (pending) ...[
+            const Divider(height: 1, color: AppLightUi.border),
+            _paymentMethodRow(
+              mark: 'C',
+              title: 'Check Status',
+              subtitle: 'Confirm a payment that did not finish',
+              accent: const Color(0xFF1FB57A),
+              onTap: () async {
+                final paid = await controller.checkPendingRazorpayOrder();
+                Get.snackbar(
+                  paid ? 'Payment Successful' : 'Payment status',
+                  paid
+                      ? 'Coins were added to your account.'
+                      : (controller.packageError.value.isNotEmpty
+                            ? controller.packageError.value
+                            : 'Payment is still pending.'),
+                  snackPosition: SnackPosition.BOTTOM,
+                  backgroundColor: Colors.black87,
+                  colorText: kColorWhite,
+                );
+              },
+            ),
+          ],
           const Divider(height: 1, color: AppLightUi.border),
           _paymentMethodRow(
             mark: 'G',
@@ -1393,6 +1448,7 @@ class _WalletViewState extends State<WalletView> {
         ],
       ),
     );
+    });
   }
 
   Widget _paymentMethodRow({

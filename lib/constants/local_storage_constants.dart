@@ -29,6 +29,9 @@ const String kStorageAgencyOwnerApplication = 'agency_owner_application';
 /// Approved agency owner session (id, code, commission) for cold-start restore.
 const String kStorageApprovedAgency = 'agency_approved_session';
 
+/// Razorpay order id saved before Checkout, cleared after PAID or FAILED.
+const String kStoragePendingRazorpayOrderId = 'pending_razorpay_order_id';
+
 /// Local chat message cache (until POST /api/chat/send is available).
 const String kStorageChatMessages = 'chat_messages_cache';
 

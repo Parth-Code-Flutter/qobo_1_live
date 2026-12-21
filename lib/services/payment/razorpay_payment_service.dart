@@ -14,6 +14,7 @@ class RazorpayCheckoutResult {
     this.errorCode,
     this.errorMessage,
     this.cancelled = false,
+    this.externalWallet = false,
   });
 
   factory RazorpayCheckoutResult.success({
@@ -33,12 +34,14 @@ class RazorpayCheckoutResult {
     String? errorCode,
     String? errorMessage,
     bool cancelled = false,
+    bool externalWallet = false,
   }) {
     return RazorpayCheckoutResult._(
       success: false,
       errorCode: errorCode,
       errorMessage: errorMessage,
       cancelled: cancelled,
+      externalWallet: externalWallet,
     );
   }
 
@@ -49,9 +52,10 @@ class RazorpayCheckoutResult {
   final String? errorCode;
   final String? errorMessage;
   final bool cancelled;
+  final bool externalWallet;
 }
 
-/// Thin wrapper around [Razorpay] so wallet / mall can open Checkout.
+/// Thin wrapper around [Razorpay]. The Key ID always comes from the backend.
 class RazorpayPaymentService {
   RazorpayPaymentService() {
     _razorpay = Razorpay();
@@ -63,32 +67,37 @@ class RazorpayPaymentService {
   late final Razorpay _razorpay;
   Completer<RazorpayCheckoutResult>? _pending;
 
-  /// Opens Razorpay Checkout for [amountMinorUnits] (paise for INR).
+  /// Opens Checkout for a server-created order.
   ///
-  /// Pass [orderId] when the backend creates a Razorpay order; until then
-  /// checkout runs with amount + key only (test / interim mode).
+  /// [keyId], [amountMinorUnits], and [orderId] must come from create-order.
   Future<RazorpayCheckoutResult> openCheckout({
+    required String keyId,
     required int amountMinorUnits,
     required String currency,
     required String description,
-    String? orderId,
+    required String orderId,
     String? customerName,
     String? email,
     String? contact,
-    String? receipt,
   }) async {
+    final key = keyId.trim();
+    final oid = orderId.trim();
+    if (key.isEmpty || !key.startsWith('rzp_')) {
+      return RazorpayCheckoutResult.failure(
+        errorCode: 'MISSING_KEY',
+        errorMessage: 'Razorpay is not configured.',
+      );
+    }
+    if (oid.isEmpty) {
+      return RazorpayCheckoutResult.failure(
+        errorCode: 'MISSING_ORDER',
+        errorMessage: 'Payment order is missing.',
+      );
+    }
     if (amountMinorUnits <= 0) {
       return RazorpayCheckoutResult.failure(
         errorCode: 'INVALID_AMOUNT',
         errorMessage: 'Invalid payment amount.',
-      );
-    }
-    if (RazorpayConfig.isPlaceholderKey &&
-        !RazorpayConfig.allowPlaceholderCheckout) {
-      return RazorpayCheckoutResult.failure(
-        errorCode: 'MISSING_KEY',
-        errorMessage:
-            'Razorpay Key ID is not configured. Ask the client for rzp_test_/rzp_live_ key.',
       );
     }
     if (_pending != null && !_pending!.isCompleted) {
@@ -101,38 +110,28 @@ class RazorpayPaymentService {
     final completer = Completer<RazorpayCheckoutResult>();
     _pending = completer;
 
+    final prefill = <String, dynamic>{
+      if (customerName != null && customerName.trim().isNotEmpty)
+        'name': customerName.trim(),
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+      if (contact != null && contact.trim().isNotEmpty)
+        'contact': contact.trim(),
+    };
+
     final options = <String, dynamic>{
-      'key': RazorpayConfig.keyId,
+      'key': key,
       'amount': amountMinorUnits,
       'currency': currency.toUpperCase(),
       'name': RazorpayConfig.companyName,
       'description': description,
+      'order_id': oid,
       'timeout': 300,
       'retry': {'enabled': true, 'max_count': 1},
-      'prefill': <String, dynamic>{
-        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
-        if (contact != null && contact.trim().isNotEmpty)
-          'contact': contact.trim(),
-        if (customerName != null && customerName.trim().isNotEmpty)
-          'name': customerName.trim(),
-      },
-      'notes': <String, dynamic>{
-        if (receipt != null && receipt.isNotEmpty) 'receipt': receipt,
-        'product': 'coin_recharge',
-      },
+      'theme': {'color': '#FF4081'},
+      if (prefill.isNotEmpty) 'prefill': prefill,
     };
-    final oid = orderId?.trim() ?? '';
-    if (oid.isNotEmpty) {
-      options['order_id'] = oid;
-    }
 
     try {
-      if (kDebugMode) {
-        debugPrint(
-          'Razorpay openCheckout amount=$amountMinorUnits '
-          'currency=$currency key=${RazorpayConfig.keyId}',
-        );
-      }
       _razorpay.open(options);
     } catch (error, stack) {
       if (kDebugMode) {
@@ -184,9 +183,19 @@ class RazorpayPaymentService {
   }
 
   void _onExternalWallet(ExternalWalletResponse response) {
-    if (kDebugMode) {
-      debugPrint('Razorpay external wallet: ${response.walletName}');
-    }
+    final pending = _pending;
+    if (pending == null || pending.isCompleted) return;
+    final wallet = response.walletName?.trim() ?? '';
+    pending.complete(
+      RazorpayCheckoutResult.failure(
+        errorCode: 'EXTERNAL_WALLET',
+        errorMessage: wallet.isEmpty
+            ? 'Finish the payment in the wallet, then check status.'
+            : 'Finish the payment in $wallet, then check status.',
+        externalWallet: true,
+      ),
+    );
+    _pending = null;
   }
 
   void dispose() {

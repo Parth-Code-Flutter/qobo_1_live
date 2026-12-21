@@ -328,6 +328,23 @@ class SuperAdminEndpoints {
       '/api/super-admin/agency/generate-link';
 }
 
+/// Razorpay coin recharge. Isolated from Google Play and `/api/economy/recharge`.
+class RazorpayBillingEndpoints {
+  RazorpayBillingEndpoints._();
+
+  static const String config = '/api/billing/razorpay/config';
+  static const String packages = '/api/billing/razorpay/packages';
+  static const String createOrder = '/api/billing/razorpay/create-order';
+  static const String verifyPayment = '/api/billing/razorpay/verify-payment';
+  static const String orders = '/api/billing/razorpay/orders';
+
+  static String order(String orderId) =>
+      '/api/billing/razorpay/orders/${orderId.trim()}';
+
+  static String syncOrder(String orderId) =>
+      '/api/billing/razorpay/orders/${orderId.trim()}/sync';
+}
+
 /// Central place for economy related API endpoints.
 class EconomyEndpoints {
   EconomyEndpoints._();

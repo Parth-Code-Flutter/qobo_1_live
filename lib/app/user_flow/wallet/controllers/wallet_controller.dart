@@ -1,10 +1,16 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/services/api_constants.dart';
 import 'package:qobo_one_live/services/payment/google_play_billing_service.dart';
-import 'package:qobo_one_live/constants/razorpay_config.dart';
+import 'package:qobo_one_live/repo/billing/razorpay_billing_repo.dart';
 import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
+import 'package:qobo_one_live/services/payment/razorpay_payment_recovery.dart';
 import 'package:qobo_one_live/services/payment/razorpay_payment_service.dart';
-import 'package:qobo_one_live/services/user_session_controller.dart';
+import 'package:qobo_one_live/services/payment/razorpay_pending_order_store.dart';
+
+import '../models/razorpay_billing_models.dart';
 
 import '../models/withdraw_config.dart';
 import '../models/withdraw_history_item.dart';
@@ -18,6 +24,7 @@ class CoinPackage {
     required this.price,
     required this.currency,
     this.googlePlayProductId = '',
+    this.amountInPaise = 0,
   });
 
   final String id;
@@ -27,12 +34,16 @@ class CoinPackage {
   final String currency;
   final String googlePlayProductId;
 
+  /// Backend paise for Razorpay. Zero means fall back to [price] × 100.
+  final int amountInPaise;
+
   String get coinsLabel => '$amount Coins';
   String get priceLabel =>
       '$currency ${price % 1 == 0 ? price.toInt() : price}';
 
   /// Razorpay expects amount in the smallest currency unit (paise for INR).
   int get priceInMinorUnits {
+    if (amountInPaise > 0) return amountInPaise;
     final scaled = (price * 100).round();
     return scaled < 0 ? 0 : scaled;
   }
@@ -84,15 +95,19 @@ class CoinPackage {
 }
 
 /// Controller for wallet flow.
-class WalletController extends GetxController {
+class WalletController extends GetxController with WidgetsBindingObserver {
   WalletController({
     EconomyRepo? economyRepo,
+    RazorpayBillingRepo? razorpayBillingRepo,
     RazorpayPaymentService? razorpayPaymentService,
   }) : _economyRepo = economyRepo ?? EconomyRepo(),
+       _razorpayRepo = razorpayBillingRepo ?? RazorpayBillingRepo(),
        _razorpay = razorpayPaymentService ?? RazorpayPaymentService();
 
   final EconomyRepo _economyRepo;
+  final RazorpayBillingRepo _razorpayRepo;
   final RazorpayPaymentService _razorpay;
+  final RazorpayPaymentRecovery _razorpayRecovery = RazorpayPaymentRecovery();
   Worker? _billingWorker;
   bool get usesGooglePlay => GooglePlayBillingService.isAndroid;
   GooglePlayBillingService? get billing =>
@@ -130,6 +145,11 @@ class WalletController extends GetxController {
   final packageError = ''.obs;
   final isBuying = false.obs;
 
+  /// False until `GET /config` says Razorpay is ready. Android Google Play ignores this.
+  final razorpayConfigured = false.obs;
+  final pendingRazorpayOrderId = ''.obs;
+  final lastRazorpayCoins = 0.obs;
+
   CoinPackage? get selectedPackage {
     if (packages.isEmpty) return null;
     final index = selectedPlanIndex.value;
@@ -143,14 +163,30 @@ class WalletController extends GetxController {
     if (usesGooglePlay && billing != null) {
       _billingWorker = ever(billing!.walletRevision, (_) => loadWallet());
     }
+    WidgetsBinding.instance.addObserver(this);
     loadWallet();
     loadCoinPackages();
     loadWithdrawConfig();
     loadWithdrawHistory();
+    if (!usesGooglePlay) {
+      unawaitedRefreshPendingOrder();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !usesGooglePlay) {
+      unawaitedRefreshPendingOrder();
+    }
+  }
+
+  void unawaitedRefreshPendingOrder() {
+    recoverPendingRazorpayOrder();
   }
 
   @override
   void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
     _billingWorker?.dispose();
     _razorpay.dispose();
     super.onClose();
@@ -187,6 +223,10 @@ class WalletController extends GetxController {
   }
 
   Future<void> loadCoinPackages() async {
+    if (!usesGooglePlay) {
+      await _loadRazorpayPackages();
+      return;
+    }
     isLoadingPackages.value = true;
     packageError.value = '';
     try {
@@ -218,6 +258,78 @@ class WalletController extends GetxController {
         packages.clear();
         packageError.value =
             response?['message']?.toString() ?? 'No coin packages found.';
+      }
+    } catch (_) {
+      packages.clear();
+      packageError.value = 'Unable to load coin packages.';
+    } finally {
+      isLoadingPackages.value = false;
+    }
+  }
+
+  /// iOS / non-Play checkout uses Razorpay packs, not the Google Play catalog.
+  Future<void> _loadRazorpayPackages() async {
+    isLoadingPackages.value = true;
+    packageError.value = '';
+    razorpayConfigured.value = false;
+    try {
+      final configResponse = await _razorpayRepo.getConfig();
+      final configData = configResponse?['data'];
+      if (!isEconomyApiSuccess(configResponse) || configData is! Map) {
+        packages.clear();
+        packageError.value =
+            configResponse?['message']?.toString() ??
+            'Razorpay is unavailable right now.';
+        return;
+      }
+      final config = RazorpayConfigInfo.fromJson(
+        Map<String, dynamic>.from(configData),
+      );
+      razorpayConfigured.value = config.isConfigured;
+      if (!config.isConfigured) {
+        packages.clear();
+        packageError.value = 'Razorpay payments are unavailable right now.';
+        return;
+      }
+
+      final response = await _razorpayRepo.getPackages(currency: 'INR');
+      final data = response?['data'];
+      final list = data is List ? data : _extractPackageList(data);
+      if (!isEconomyApiSuccess(response) || list == null) {
+        packages.clear();
+        packageError.value =
+            response?['message']?.toString() ?? 'No coin packages found.';
+        return;
+      }
+      final parsed = list
+          .whereType<Map>()
+          .map(
+            (e) => RazorpayCoinPackage.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .where(
+            (e) =>
+                e.id.isNotEmpty &&
+                e.coins > 0 &&
+                e.amount > 0 &&
+                e.amountInPaise > 0,
+          )
+          .map(
+            (e) => CoinPackage(
+              id: e.id,
+              name: e.name,
+              amount: e.coins.round(),
+              price: e.amount,
+              currency: e.currency,
+              amountInPaise: e.amountInPaise,
+            ),
+          )
+          .toList();
+      packages.assignAll(parsed);
+      if (selectedPlanIndex.value >= parsed.length) {
+        selectedPlanIndex.value = 0;
+      }
+      if (parsed.isEmpty) {
+        packageError.value = 'No coin packages found.';
       }
     } catch (_) {
       packages.clear();
@@ -352,11 +464,17 @@ class WalletController extends GetxController {
 
   String tierLabel(int amount) => '${withdrawCurrencySymbol.value}$amount';
 
-  /// Opens Razorpay Checkout for [package] (or the selected plan), then credits
-  /// coins via `POST /api/economy/recharge` with payment references.
+  /// Creates a Razorpay order, opens Checkout, then verifies on the server.
+  ///
+  /// Does not call `/api/economy/recharge`. Google Play purchases stay separate.
   Future<bool> buyPackageWithRazorpay({CoinPackage? package}) async {
     if (usesGooglePlay) {
       packageError.value = 'Please use Google Play to purchase coins.';
+      return false;
+    }
+    if (isBuying.value) return false;
+    if (!razorpayConfigured.value) {
+      packageError.value = 'Razorpay payments are unavailable right now.';
       return false;
     }
     final plan = package ?? selectedPackage;
@@ -364,41 +482,56 @@ class WalletController extends GetxController {
       packageError.value = 'No coin package selected.';
       return false;
     }
-    if (plan.priceInMinorUnits <= 0) {
-      packageError.value = 'Invalid package price.';
-      return false;
-    }
-    if (RazorpayConfig.isPlaceholderKey &&
-        !RazorpayConfig.allowPlaceholderCheckout) {
-      packageError.value =
-          'Razorpay key not configured. Replace RazorpayConfig.keyId.';
-      return false;
-    }
 
     isBuying.value = true;
     packageError.value = '';
+    lastRazorpayCoins.value = 0;
     try {
-      String? email;
-      String? phone;
-      String? name;
-      if (Get.isRegistered<UserSessionController>()) {
-        final session = Get.find<UserSessionController>();
-        email = session.email;
-        phone = session.phone;
-        name = session.userName;
+      final createdResponse = await _razorpayRepo.createOrder(
+        packageId: plan.id,
+        notes: {
+          'platform': _checkoutPlatform(),
+          'appVersion': ApiConstants.appVersionLabel,
+        },
+      );
+      final createdData = createdResponse?['data'];
+      if (!isEconomyApiSuccess(createdResponse) || createdData is! Map) {
+        packageError.value = _razorpayError(
+          createdResponse,
+          'Unable to start Razorpay checkout.',
+        );
+        return false;
+      }
+      final order = RazorpayCreatedOrder.fromJson(
+        Map<String, dynamic>.from(createdData),
+      );
+      if (order.razorpayOrderId.isEmpty ||
+          order.keyId.isEmpty ||
+          order.amountInPaise <= 0) {
+        packageError.value = 'Unable to start Razorpay checkout.';
+        return false;
       }
 
+      // Save before Checkout so a killed app can sync this order later.
+      await RazorpayPendingOrderStore.save(order.razorpayOrderId);
+      pendingRazorpayOrderId.value = order.razorpayOrderId;
+
       final checkout = await _razorpay.openCheckout(
-        amountMinorUnits: plan.priceInMinorUnits,
-        currency: plan.currency,
-        description: plan.coinsLabel,
-        receipt: 'pkg_${plan.id}',
-        email: email,
-        contact: phone,
-        customerName: name,
+        keyId: order.keyId,
+        amountMinorUnits: order.amountInPaise,
+        currency: order.currency,
+        description: '${order.coins} Coins - ${order.packageName}',
+        orderId: order.razorpayOrderId,
+        customerName: order.prefillName,
+        email: order.prefillEmail,
+        contact: order.prefillContact,
       );
 
       if (!checkout.success) {
+        if (checkout.externalWallet || !checkout.cancelled) {
+          final recovered = await checkPendingRazorpayOrder(showErrors: false);
+          if (recovered) return true;
+        }
         if (checkout.cancelled) {
           packageError.value = 'Payment cancelled.';
         } else {
@@ -410,38 +543,131 @@ class WalletController extends GetxController {
       }
 
       final paymentId = checkout.paymentId?.trim() ?? '';
-      if (paymentId.isEmpty) {
-        packageError.value = 'Missing Razorpay payment id.';
+      final signature = checkout.signature?.trim() ?? '';
+      final paidOrderId = (checkout.orderId?.trim().isNotEmpty == true)
+          ? checkout.orderId!.trim()
+          : order.razorpayOrderId;
+      if (paymentId.isEmpty || signature.isEmpty) {
+        final recovered = await checkPendingRazorpayOrder(showErrors: false);
+        if (recovered) return true;
+        packageError.value =
+            'Payment is verifying. Tap Check Status in a moment.';
         return false;
       }
 
-      final response = await _economyRepo.rechargeCurrency(
-        amount: plan.amount,
-        method: 'razorpay',
-        packageId: plan.id,
-        paymentId: paymentId,
-        orderId: checkout.orderId,
-        signature: checkout.signature,
-        paidAmount: plan.price,
-        currency: plan.currency,
-        isShowLoader: true,
+      final verified = await _razorpayRepo.verifyPayment(
+        razorpayOrderId: paidOrderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: signature,
       );
-
-      if (isEconomyApiSuccess(response)) {
-        await loadWallet();
-        return true;
+      final verifyData = verified?['data'];
+      if (isEconomyApiSuccess(verified) && verifyData is Map) {
+        final settlement = RazorpaySettlement.fromData(
+          Map<String, dynamic>.from(verifyData),
+        );
+        if (settlement.isPaid || settlement.alreadyProcessed) {
+          await _finishPaidRazorpay(settlement);
+          return true;
+        }
       }
 
+      // Verify timed out or failed on the network. Do not call this a failure yet.
+      final recovered = await checkPendingRazorpayOrder(showErrors: false);
+      if (recovered) return true;
       packageError.value =
-          response?['message']?.toString() ??
-          'Payment received but coin credit failed. Contact support with $paymentId.';
+          verified?['message']?.toString().trim().isNotEmpty == true
+          ? verified!['message'].toString()
+          : 'Payment is verifying. Tap Check Status in a moment.';
       return false;
-    } catch (error) {
+    } catch (_) {
       packageError.value = 'Unable to start Razorpay checkout.';
       return false;
     } finally {
       isBuying.value = false;
     }
+  }
+
+  /// Syncs the saved order. Used after Checkout errors and on app resume.
+  Future<bool> checkPendingRazorpayOrder({bool showErrors = true}) async {
+    final orderId = pendingRazorpayOrderId.value.trim().isNotEmpty
+        ? pendingRazorpayOrderId.value.trim()
+        : await RazorpayPendingOrderStore.read();
+    if (orderId.isEmpty) {
+      if (showErrors) {
+        packageError.value = 'No payment is waiting to be checked.';
+      }
+      return false;
+    }
+    pendingRazorpayOrderId.value = orderId;
+    final settlement = await _razorpayRecovery.sync(orderId);
+    if (settlement == null) {
+      if (showErrors) {
+        packageError.value = 'Unable to check this payment yet.';
+      }
+      return false;
+    }
+    if (settlement.isPaid) {
+      await _finishPaidRazorpay(settlement);
+      return true;
+    }
+    if (settlement.isFailed) {
+      pendingRazorpayOrderId.value = '';
+      if (showErrors) packageError.value = 'Payment failed.';
+      return false;
+    }
+    if (showErrors) {
+      packageError.value = 'Payment is still pending.';
+    }
+    return false;
+  }
+
+  Future<void> recoverPendingRazorpayOrder() async {
+    final orderId = await RazorpayPendingOrderStore.read();
+    pendingRazorpayOrderId.value = orderId;
+    if (orderId.isEmpty || isBuying.value) return;
+    final paid = await checkPendingRazorpayOrder(showErrors: false);
+    if (paid) await loadWallet();
+  }
+
+  Future<void> _finishPaidRazorpay(RazorpaySettlement settlement) async {
+    await RazorpayPendingOrderStore.clear();
+    pendingRazorpayOrderId.value = '';
+    final credited = settlement.totalOrderCoins > 0
+        ? settlement.totalOrderCoins
+        : settlement.coinsCredited;
+    lastRazorpayCoins.value = credited.round();
+    await loadWallet();
+  }
+
+  String _checkoutPlatform() {
+    if (kIsWeb) return 'web';
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.iOS:
+        return 'ios';
+      case TargetPlatform.android:
+        return 'android';
+      default:
+        return 'mobile';
+    }
+  }
+
+  String _razorpayError(Map<String, dynamic>? response, String fallback) {
+    final code = response?['code']?.toString().trim().toUpperCase() ?? '';
+    switch (code) {
+      case 'RAZORPAY_NOT_CONFIGURED':
+        return 'Razorpay payments are unavailable right now.';
+      case 'PACKAGE_NOT_FOUND':
+        return 'This coin package is no longer available.';
+      case 'AMOUNT_TOO_SMALL':
+      case 'INVALID_PACKAGE_PRICE':
+        return 'This coin package cannot be purchased.';
+      case 'RAZORPAY_ORDER_FAILED':
+        return 'Razorpay could not start this payment. Please try again.';
+      case 'INVALID_SIGNATURE':
+        return 'Payment could not be verified.';
+    }
+    final message = response?['message']?.toString().trim() ?? '';
+    return message.isNotEmpty ? message : fallback;
   }
 
   /// Legacy non-gateway path (Google Pay / PayPal placeholders). Prefer
