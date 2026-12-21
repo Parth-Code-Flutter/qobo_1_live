@@ -2,7 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/services/api_constants.dart';
-import 'package:qobo_one_live/services/payment/google_play_billing_service.dart';
+// Google Play checkout is paused. Wallet purchases use Razorpay on Android and iOS.
+// import 'package:qobo_one_live/services/payment/google_play_billing_service.dart';
 import 'package:qobo_one_live/repo/billing/razorpay_billing_repo.dart';
 import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
@@ -108,18 +109,21 @@ class WalletController extends GetxController with WidgetsBindingObserver {
   final RazorpayBillingRepo _razorpayRepo;
   final RazorpayPaymentService _razorpay;
   final RazorpayPaymentRecovery _razorpayRecovery = RazorpayPaymentRecovery();
-  Worker? _billingWorker;
-  bool get usesGooglePlay => GooglePlayBillingService.isAndroid;
-  GooglePlayBillingService? get billing =>
-      Get.isRegistered<GooglePlayBillingService>()
-      ? Get.find<GooglePlayBillingService>()
-      : null;
-  String purchasePrice(CoinPackage plan) => usesGooglePlay
-      ? billing?.products[plan.googlePlayProductId]?.price ?? 'Unavailable'
-      : plan.priceLabel;
-  Future<void> buyWithGooglePlay(CoinPackage plan) async {
-    await billing?.buy(plan.googlePlayProductId);
-  }
+  // Worker? _billingWorker;
+  // Google Play checkout is paused so Android uses Razorpay too.
+  bool get usesGooglePlay => false;
+  // bool get usesGooglePlay => GooglePlayBillingService.isAndroid;
+  // GooglePlayBillingService? get billing =>
+  //     Get.isRegistered<GooglePlayBillingService>()
+  //     ? Get.find<GooglePlayBillingService>()
+  //     : null;
+  String purchasePrice(CoinPackage plan) => plan.priceLabel;
+  // String purchasePrice(CoinPackage plan) => usesGooglePlay
+  //     ? billing?.products[plan.googlePlayProductId]?.price ?? 'Unavailable'
+  //     : plan.priceLabel;
+  // Future<void> buyWithGooglePlay(CoinPackage plan) async {
+  //   await billing?.buy(plan.googlePlayProductId);
+  // }
 
   final coinBalance = '0'.obs;
   final diamondBalance = '0'.obs;
@@ -145,7 +149,7 @@ class WalletController extends GetxController with WidgetsBindingObserver {
   final packageError = ''.obs;
   final isBuying = false.obs;
 
-  /// False until `GET /config` says Razorpay is ready. Android Google Play ignores this.
+  /// False until `GET /config` says Razorpay is ready.
   final razorpayConfigured = false.obs;
   final pendingRazorpayOrderId = ''.obs;
   final lastRazorpayCoins = 0.obs;
@@ -160,22 +164,20 @@ class WalletController extends GetxController with WidgetsBindingObserver {
   @override
   void onInit() {
     super.onInit();
-    if (usesGooglePlay && billing != null) {
-      _billingWorker = ever(billing!.walletRevision, (_) => loadWallet());
-    }
+    // if (usesGooglePlay && billing != null) {
+    //   _billingWorker = ever(billing!.walletRevision, (_) => loadWallet());
+    // }
     WidgetsBinding.instance.addObserver(this);
     loadWallet();
     loadCoinPackages();
     loadWithdrawConfig();
     loadWithdrawHistory();
-    if (!usesGooglePlay) {
-      unawaitedRefreshPendingOrder();
-    }
+    unawaitedRefreshPendingOrder();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !usesGooglePlay) {
+    if (state == AppLifecycleState.resumed) {
       unawaitedRefreshPendingOrder();
     }
   }
@@ -187,7 +189,7 @@ class WalletController extends GetxController with WidgetsBindingObserver {
   @override
   void onClose() {
     WidgetsBinding.instance.removeObserver(this);
-    _billingWorker?.dispose();
+    // _billingWorker?.dispose();
     _razorpay.dispose();
     super.onClose();
   }
@@ -215,59 +217,58 @@ class WalletController extends GetxController with WidgetsBindingObserver {
     }
   }
 
-  /// Recover unfinished Google purchases before refreshing the displayed wallet.
+  /// Refresh wallet and Razorpay packs. Google Play recovery is paused.
   Future<void> refreshPurchases() async {
-    await billing?.recover();
+    // await billing?.recover();
     await loadWallet();
     await loadCoinPackages();
   }
 
   Future<void> loadCoinPackages() async {
-    if (!usesGooglePlay) {
-      await _loadRazorpayPackages();
-      return;
-    }
-    isLoadingPackages.value = true;
-    packageError.value = '';
-    try {
-      final response = await _economyRepo.getCoinPackages(isShowLoader: false);
-      final data = response?['data'];
-      final list = _extractPackageList(data);
-      if (isEconomyApiSuccess(response) && list != null) {
-        final parsed = list
-            .whereType<Map>()
-            .map((e) => CoinPackage.fromJson(Map<String, dynamic>.from(e)))
-            .where((e) => e.id.isNotEmpty && e.amount > 0 && e.price > 0)
-            .toList();
-        packages.assignAll(parsed);
-        if (usesGooglePlay) {
-          await billing?.loadProducts(
-            parsed
-                .map((p) => p.googlePlayProductId)
-                .where((id) => id.isNotEmpty)
-                .toSet(),
-          );
-        }
-        if (selectedPlanIndex.value >= parsed.length) {
-          selectedPlanIndex.value = 0;
-        }
-        if (parsed.isEmpty) {
-          packageError.value = 'No coin packages found.';
-        }
-      } else {
-        packages.clear();
-        packageError.value =
-            response?['message']?.toString() ?? 'No coin packages found.';
-      }
-    } catch (_) {
-      packages.clear();
-      packageError.value = 'Unable to load coin packages.';
-    } finally {
-      isLoadingPackages.value = false;
-    }
+    await _loadRazorpayPackages();
   }
 
-  /// iOS / non-Play checkout uses Razorpay packs, not the Google Play catalog.
+  // Google Play catalog. Paused while Razorpay is the coin checkout.
+  // Future<void> loadCoinPackages() async {
+  //   isLoadingPackages.value = true;
+  //   packageError.value = '';
+  //   try {
+  //     final response = await _economyRepo.getCoinPackages(isShowLoader: false);
+  //     final data = response?['data'];
+  //     final list = _extractPackageList(data);
+  //     if (isEconomyApiSuccess(response) && list != null) {
+  //       final parsed = list
+  //           .whereType<Map>()
+  //           .map((e) => CoinPackage.fromJson(Map<String, dynamic>.from(e)))
+  //           .where((e) => e.id.isNotEmpty && e.amount > 0 && e.price > 0)
+  //           .toList();
+  //       packages.assignAll(parsed);
+  //       await billing?.loadProducts(
+  //         parsed
+  //             .map((p) => p.googlePlayProductId)
+  //             .where((id) => id.isNotEmpty)
+  //             .toSet(),
+  //       );
+  //       if (selectedPlanIndex.value >= parsed.length) {
+  //         selectedPlanIndex.value = 0;
+  //       }
+  //       if (parsed.isEmpty) {
+  //         packageError.value = 'No coin packages found.';
+  //       }
+  //     } else {
+  //       packages.clear();
+  //       packageError.value =
+  //           response?['message']?.toString() ?? 'No coin packages found.';
+  //     }
+  //   } catch (_) {
+  //     packages.clear();
+  //     packageError.value = 'Unable to load coin packages.';
+  //   } finally {
+  //     isLoadingPackages.value = false;
+  //   }
+  // }
+
+  /// Razorpay packs for Android and iOS.
   Future<void> _loadRazorpayPackages() async {
     isLoadingPackages.value = true;
     packageError.value = '';
@@ -466,12 +467,12 @@ class WalletController extends GetxController with WidgetsBindingObserver {
 
   /// Creates a Razorpay order, opens Checkout, then verifies on the server.
   ///
-  /// Does not call `/api/economy/recharge`. Google Play purchases stay separate.
+  /// Does not call `/api/economy/recharge`. Google Play checkout is paused.
   Future<bool> buyPackageWithRazorpay({CoinPackage? package}) async {
-    if (usesGooglePlay) {
-      packageError.value = 'Please use Google Play to purchase coins.';
-      return false;
-    }
+    // if (usesGooglePlay) {
+    //   packageError.value = 'Please use Google Play to purchase coins.';
+    //   return false;
+    // }
     if (isBuying.value) return false;
     if (!razorpayConfigured.value) {
       packageError.value = 'Razorpay payments are unavailable right now.';
@@ -673,10 +674,10 @@ class WalletController extends GetxController with WidgetsBindingObserver {
   /// Legacy non-gateway path (Google Pay / PayPal placeholders). Prefer
   /// [buyPackageWithRazorpay] for real purchases.
   Future<bool> buySelectedPackage(String method) async {
-    if (usesGooglePlay) {
-      packageError.value = 'Please use Google Play to purchase coins.';
-      return false;
-    }
+    // if (usesGooglePlay) {
+    //   packageError.value = 'Please use Google Play to purchase coins.';
+    //   return false;
+    // }
     final normalized = method.trim().toLowerCase();
     if (normalized.contains('razor')) {
       return buyPackageWithRazorpay();

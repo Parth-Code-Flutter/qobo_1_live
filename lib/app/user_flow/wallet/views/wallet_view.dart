@@ -761,6 +761,8 @@ class _WalletViewState extends State<WalletView> {
   }
 
   void _openCheckoutBottomSheet(CoinPackage plan) {
+    // Google Play checkout is paused. Android and iOS open Razorpay.
+    /*
     if (controller.usesGooglePlay) {
       Get.bottomSheet(
         Builder(
@@ -1061,6 +1063,7 @@ class _WalletViewState extends State<WalletView> {
       );
       return;
     }
+    */
     Get.bottomSheet(
       Builder(
         builder: (context) {
@@ -1365,6 +1368,8 @@ class _WalletViewState extends State<WalletView> {
   }
 
   Widget _paymentMethodsStrip() {
+    // Google Play payment row is paused. Coin packs pay with Razorpay.
+    /*
     if (controller.usesGooglePlay) {
       return _paymentMethodRow(
         mark: 'G',
@@ -1377,6 +1382,7 @@ class _WalletViewState extends State<WalletView> {
         },
       );
     }
+    */
     return Obx(() {
       final configured = controller.razorpayConfigured.value;
       final pending = controller.pendingRazorpayOrderId.value.isNotEmpty;
