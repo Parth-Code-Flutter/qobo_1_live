@@ -57,18 +57,23 @@ class _PkV1InvitationDialogState extends State<PkV1InvitationDialog> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(28),
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF2A0737), Color(0xFF3B0D2E)],
+            colors: [Color(0xFF3A0A48), Color(0xFF1A0828), Color(0xFF3B0D2E)],
           ),
-          border: Border.all(color: _pkGold.withValues(alpha: 0.55), width: 1.2),
+          border: Border.all(color: _pkGold.withValues(alpha: 0.75), width: 1.4),
           boxShadow: [
             BoxShadow(
-              color: _pkRed.withValues(alpha: 0.28),
-              blurRadius: 30,
-              spreadRadius: 2,
+              color: _pkRed.withValues(alpha: 0.38),
+              blurRadius: 28,
+              offset: const Offset(-6, 8),
+            ),
+            BoxShadow(
+              color: const Color(0xFF2F6BFF).withValues(alpha: 0.28),
+              blurRadius: 28,
+              offset: const Offset(6, 8),
             ),
           ],
         ),

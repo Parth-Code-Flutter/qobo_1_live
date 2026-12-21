@@ -109,14 +109,24 @@ class PkV1ArenaView extends GetView<PkV1Controller> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
           colors: [
-            Colors.white.withValues(alpha: 0.06),
-            Colors.white.withValues(alpha: 0.02),
+            pkRed.withValues(alpha: 0.16),
+            Colors.white.withValues(alpha: 0.05),
+            pkBlue.withValues(alpha: 0.14),
           ],
         ),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        border: Border.all(color: pkGold.withValues(alpha: 0.28)),
+        boxShadow: [
+          BoxShadow(
+            color: pkRed.withValues(alpha: 0.12),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Row(
         children: [
