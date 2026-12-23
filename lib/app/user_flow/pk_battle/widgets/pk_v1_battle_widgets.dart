@@ -6,6 +6,7 @@ import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/gift_icon_widget.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/pk_arena_effects.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
@@ -293,29 +294,78 @@ class PkGiftPickerSheet extends StatefulWidget {
     required this.controller,
     required this.sideA,
     required this.sideB,
+    this.initialSide = PkBattleSide.a,
   });
 
   final PkV1Controller controller;
   final PkSideInfo sideA;
   final PkSideInfo sideB;
+  final PkBattleSide initialSide;
 
   @override
   State<PkGiftPickerSheet> createState() => _PkGiftPickerSheetState();
 }
 
 class _PkGiftPickerSheetState extends State<PkGiftPickerSheet> {
-  static const _pkRed = Color(0xFFFF3B5C);
-  static const _pkBlue = Color(0xFF3AA0FF);
+  static const _quantities = [1, 5, 10, 50];
 
-  PkBattleSide _side = PkBattleSide.a;
+  late PkBattleSide _side = widget.initialSide == PkBattleSide.b
+      ? PkBattleSide.b
+      : PkBattleSide.a;
+  String _giftId = '';
+  int _quantity = 1;
+  Worker? _lockWorker;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.ensureGiftCatalog());
+    // The winner is about to show: do not leave this sheet over it.
+    _lockWorker = ever(widget.controller.interactionsLocked, (locked) {
+      if (locked && mounted) _close();
+    });
+  }
+
+  @override
+  void dispose() {
+    _lockWorker?.dispose();
+    super.dispose();
+  }
+
+  /// Closes this sheet only. Get.back would close an open toast instead.
+  void _close() {
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive) {
+      Navigator.of(context).removeRoute(route);
+    }
+  }
+
+  Future<void> _send(PkGiftCatalogItem gift) async {
+    final sent = await widget.controller.sendGiftToSide(
+      gift: gift,
+      side: _side,
+      quantity: _quantity,
+    );
+    if (sent && mounted) _close();
+  }
+
+  Color get _accent =>
+      _side == PkBattleSide.b ? PkArenaColors.sideB : PkArenaColors.sideA;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.66,
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: const BoxDecoration(
-        color: Color(0xFF2A0737),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF2B0F52), Color(0xFF140728)],
+        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SafeArea(
         top: false,
@@ -330,148 +380,244 @@ class _PkGiftPickerSheetState extends State<PkGiftPickerSheet> {
                 borderRadius: BorderRadius.circular(4),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             SemiBoldText(
-              text: 'Support a side',
+              text: 'Send a gift to your team',
               fontSize: TextStyles.k16FontSize,
               color: kColorWhite,
             ),
             const SizedBox(height: 12),
             Row(
               children: [
-                Expanded(
-                  child: _sideChip(
-                    label: widget.sideA.displayName.isEmpty
-                        ? 'Side A'
-                        : widget.sideA.displayName,
-                    color: _pkRed,
-                    selected: _side == PkBattleSide.a,
-                    onTap: () => setState(() => _side = PkBattleSide.a),
-                  ),
-                ),
+                Expanded(child: _teamChip('Team A', widget.sideA, PkBattleSide.a)),
                 const SizedBox(width: 10),
-                Expanded(
-                  child: _sideChip(
-                    label: widget.sideB.displayName.isEmpty
-                        ? 'Side B'
-                        : widget.sideB.displayName,
-                    color: _pkBlue,
-                    selected: _side == PkBattleSide.b,
-                    onTap: () => setState(() => _side = PkBattleSide.b),
-                  ),
-                ),
+                Expanded(child: _teamChip('Team B', widget.sideB, PkBattleSide.b)),
               ],
             ),
-            const SizedBox(height: 16),
-            Obx(() {
-              final gifts = widget.controller.giftCatalog;
-              if (gifts.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: AppText(
-                    text: 'No gifts available right now.',
-                    color: kColorWhite.withValues(alpha: 0.6),
+            const SizedBox(height: 12),
+            Flexible(
+              child: Obx(() {
+                final gifts = widget.controller.giftCatalog.toList();
+                final loading = widget.controller.isLoadingGiftCatalog.value;
+                if (gifts.isEmpty) return _emptyState(loading);
+                return GridView.builder(
+                  shrinkWrap: true,
+                  itemCount: gifts.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    mainAxisExtent: MediaQuery.textScalerOf(context).scale(104),
                   ),
+                  itemBuilder: (_, i) => _giftTile(gifts[i]),
                 );
-              }
-              return GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: gifts.length,
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 4,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 0.78,
-                ),
-                itemBuilder: (_, i) => _giftTile(gifts[i]),
-              );
-            }),
+              }),
+            ),
+            const SizedBox(height: 12),
+            _sendBar(),
           ],
         ),
       ),
     );
   }
 
-  Widget _sideChip({
-    required String label,
-    required Color color,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: color.withValues(alpha: selected ? 0.3 : 0.12),
-          border: Border.all(
-            color: selected ? color : color.withValues(alpha: 0.35),
-            width: selected ? 2 : 1,
+  Widget _emptyState(bool loading) {
+    return SizedBox(
+      height: 150,
+      child: Center(
+        child: loading
+            ? const CircularProgressIndicator(color: PkArenaColors.gold)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AppText(
+                    text: 'Gifts could not be loaded.',
+                    color: kColorWhite.withValues(alpha: 0.75),
+                  ),
+                  TextButton(
+                    onPressed: widget.controller.loadGiftCatalog,
+                    child: const Text(
+                      'Try again',
+                      style: TextStyle(color: PkArenaColors.gold),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _teamChip(String team, PkSideInfo host, PkBattleSide side) {
+    final selected = _side == side;
+    final color = side == PkBattleSide.b
+        ? PkArenaColors.sideB
+        : PkArenaColors.sideA;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: () => setState(() => _side = side),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: color.withValues(alpha: selected ? 0.75 : 0.16),
+            border: Border.all(
+              color: selected ? Colors.white : color.withValues(alpha: 0.6),
+              width: selected ? 1.6 : 1,
+            ),
           ),
-        ),
-        child: SemiBoldText(
-          text: label,
-          fontSize: TextStyles.k12FontSize,
-          color: kColorWhite,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          child: Column(
+            children: [
+              SemiBoldText(
+                text: team,
+                fontSize: TextStyles.k14FontSize,
+                color: kColorWhite,
+              ),
+              AppText(
+                text: host.displayName.isEmpty ? 'Host' : host.displayName,
+                fontSize: 11,
+                color: kColorWhite.withValues(alpha: 0.85),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _giftTile(PkGiftCatalogItem gift) {
-    return GestureDetector(
-      onTap: () {
-        widget.controller.sendGiftToSide(gift: gift, side: _side);
-        Get.back();
-      },
-      child: Container(
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: Colors.white.withValues(alpha: 0.06),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+    final selected = gift.id == _giftId;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: () => setState(() => _giftId = gift.id),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: selected
+                ? _accent.withValues(alpha: 0.35)
+                : Colors.white.withValues(alpha: 0.06),
+            border: Border.all(
+              color: selected
+                  ? PkArenaColors.gold
+                  : Colors.white.withValues(alpha: 0.1),
+              width: selected ? 1.6 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: Center(
+                  child: GiftIconWidget(
+                    icon: gift.iconUrl.isNotEmpty ? gift.iconUrl : '🎁',
+                    size: 48,
+                    emojiSize: 32,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              AppText(
+                text: gift.name,
+                fontSize: 10,
+                color: kColorWhite,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const AppCoinIcon(color: Color(0xFFFFC857), size: 11),
+                  const SizedBox(width: 2),
+                  Flexible(
+                    child: AppText(
+                      text: '${gift.coinCost}',
+                      fontSize: 10,
+                      color: kColorWhite.withValues(alpha: 0.85),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Center(
-                child: GiftIconWidget(
-                  icon: gift.iconUrl.isNotEmpty ? gift.iconUrl : '🎁',
-                  size: 48,
-                  emojiSize: 32,
+      ),
+    );
+  }
+
+  Widget _sendBar() {
+    return Row(
+      children: [
+        for (final count in _quantities)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: GestureDetector(
+              onTap: () => setState(() => _quantity = count),
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 38, minHeight: 44),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  color: count == _quantity
+                      ? PkArenaColors.gold
+                      : Colors.white.withValues(alpha: 0.08),
+                ),
+                child: Text(
+                  'x$count',
+                  style: TextStyle(
+                    color: count == _quantity
+                        ? const Color(0xFF3A1D00)
+                        : Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 4),
-            AppText(
-              text: gift.name,
-              fontSize: 10,
-              color: kColorWhite,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const AppCoinIcon(color: Color(0xFFFFC857), size: 11),
-                const SizedBox(width: 2),
-                AppText(
-                  text: '${gift.coinCost}',
-                  fontSize: 10,
-                  color: kColorWhite.withValues(alpha: 0.8),
+          ),
+        Expanded(
+          child: Obx(() {
+            final gift = widget.controller.giftCatalog.firstWhereOrNull(
+              (g) => g.id == _giftId,
+            );
+            final busy = widget.controller.isSendingGift.value;
+            return FilledButton(
+              onPressed: gift == null || busy ? null : () => _send(gift),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(44),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                backgroundColor: _accent,
+                disabledBackgroundColor: Colors.white12,
+                disabledForegroundColor: Colors.white54,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
-              ],
-            ),
-          ],
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  busy
+                      ? 'Sending…'
+                      : gift == null
+                      ? 'Pick a gift'
+                      : 'Send · ${gift.coinCost * _quantity}',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            );
+          }),
         ),
-      ),
+      ],
     );
   }
 }

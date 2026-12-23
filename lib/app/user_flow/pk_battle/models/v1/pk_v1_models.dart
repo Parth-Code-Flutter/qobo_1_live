@@ -133,6 +133,15 @@ DateTime? _date(Map<String, dynamic> j, List<String> keys) {
     final v = j[k];
     if (v == null) continue;
     if (v is DateTime) return v.toUtc();
+    // Socket payloads send epoch numbers, which tryParse misreads.
+    final epoch = v is num ? v.toInt() : int.tryParse(v.toString().trim());
+    if (epoch != null) {
+      if (epoch <= 0) continue;
+      return DateTime.fromMillisecondsSinceEpoch(
+        epoch < 100000000000 ? epoch * 1000 : epoch,
+        isUtc: true,
+      );
+    }
     final parsed = DateTime.tryParse(v.toString());
     if (parsed != null) return parsed.toUtc();
   }
@@ -450,6 +459,21 @@ class PkSession {
   final PkSideInfo sideA;
   final PkSideInfo sideB;
 
+  /// Same battle with a corrected clock.
+  PkSession withClock({DateTime? endsAt, int? durationSec}) => PkSession(
+    pkId: pkId,
+    status: status,
+    mode: mode,
+    durationSec: durationSec ?? this.durationSec,
+    remainingSec: remainingSec,
+    startsAt: startsAt,
+    endsAt: endsAt ?? this.endsAt,
+    serverTime: serverTime,
+    currentUserSide: currentUserSide,
+    sideA: sideA,
+    sideB: sideB,
+  );
+
   factory PkSession.fromJson(Map<String, dynamic> j) {
     // Audience / contributors / earnings live only on sideA / sideB
     // (root audienceList removed; me/opponent are mirrors — do not replace sides).
@@ -457,7 +481,9 @@ class PkSession {
       pkId: _str(j, const ['pkId', 'pk_id', 'id']),
       status: pkStatusFromRaw(j['status']),
       mode: _str(j, const ['mode'], 'ONE_VS_ONE'),
-      durationSec: _int(j, const ['durationSec', 'duration_sec', 'duration'], 180),
+      // 0 when the server leaves it out: a guessed length would reveal the
+      // winner at the wrong moment.
+      durationSec: _int(j, const ['durationSec', 'duration_sec', 'duration']),
       remainingSec: _int(j, const [
         'remainingSec',
         'remaining_sec',
@@ -576,13 +602,23 @@ class PkResult {
   final int durationSec;
 
   factory PkResult.fromJson(Map<String, dynamic> j) {
+    final sideA = _asMap(j['sideA'] ?? j['side_a']);
+    final sideB = _asMap(j['sideB'] ?? j['side_b']);
     return PkResult(
       pkId: _str(j, const ['pkId', 'pk_id', 'id']),
       status: pkStatusFromRaw(j['status'] ?? 'ENDED'),
       winnerSide: pkSideFromRaw(_str(j, const ['winnerSide', 'winner_side'])),
       winnerId: _str(j, const ['winnerId', 'winner_id']),
-      scoreA: _int(j, const ['scoreA', 'score_a']),
-      scoreB: _int(j, const ['scoreB', 'score_b']),
+      scoreA: _int(
+        j,
+        const ['scoreA', 'score_a', 'hostA_score', 'host_a_score'],
+        _int(sideA, const ['score']),
+      ),
+      scoreB: _int(
+        j,
+        const ['scoreB', 'score_b', 'hostB_score', 'host_b_score'],
+        _int(sideB, const ['score']),
+      ),
       durationSec: _int(j, const ['durationSec', 'duration_sec']),
     );
   }
@@ -603,8 +639,11 @@ class PkGiftEvent {
     required this.senderId,
     required this.senderName,
     required this.senderAvatar,
+    this.eventId = '',
   });
 
+  /// Server id of this gift, when it sends one. Empty otherwise.
+  final String eventId;
   final String pkId;
   final PkBattleSide targetSide;
   final String giftId;
@@ -623,6 +662,12 @@ class PkGiftEvent {
     final sender = _asMap(j['sender']);
     // Support nested gift/sender (PK_GIFT_RECEIVED) and flat lastGift on score.
     return PkGiftEvent(
+      eventId: _str(j, const [
+        'transactionId',
+        'transaction_id',
+        'eventId',
+        'event_id',
+      ]),
       pkId: _str(j, const ['pkId', 'pk_id']),
       targetSide: pkSideFromRaw(_str(j, const ['targetSide', 'target_side'])),
       giftId: _str(gift, const ['id', 'giftId']).isNotEmpty
@@ -686,8 +731,8 @@ class PkGiftCatalogItem {
 
   factory PkGiftCatalogItem.fromJson(Map<String, dynamic> j) {
     return PkGiftCatalogItem(
-      id: _str(j, const ['id', 'giftId', 'gift_id']),
-      name: _str(j, const ['name'], 'Gift'),
+      id: _str(j, const ['id', 'giftId', 'gift_id', '_id']),
+      name: _str(j, const ['name', 'giftName', 'gift_name'], 'Gift'),
       iconUrl: _str(j, const ['iconUrl', 'icon_url', 'icon', 'image']),
       animationUrl:
           _str(j, const ['animationUrl', 'animation_url', 'svgaUrl', 'svga']),

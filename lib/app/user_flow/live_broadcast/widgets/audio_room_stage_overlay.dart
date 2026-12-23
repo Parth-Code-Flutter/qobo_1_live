@@ -58,6 +58,13 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
   static const _neonViolet = Color(0xFF8B5CF6);
   static const _neonCyan = Color(0xFF38E1FF);
 
+  /// The room header already has follow and close.
+  PkStageActions _pkStageActions() => PkStageActions(
+    onGift: controller.isHost.value
+        ? null
+        : (side) => controller.openGiftsSheet(pkGiftSide: side),
+  );
+
   @override
   Widget build(BuildContext context) {
     return Obx(() {
@@ -202,6 +209,7 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
                                         controller: Get.find<PkV1Controller>(),
                                         compact: compact,
                                         maxHeight: videoGridH,
+                                        actions: _pkStageActions(),
                                       );
                                     }
                                     return _MemberGrid(
@@ -247,6 +255,7 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
                                         controller: Get.find<PkV1Controller>(),
                                         compact: compact,
                                         maxHeight: pkH,
+                                        actions: _pkStageActions(),
                                       ),
                                     );
                                   }

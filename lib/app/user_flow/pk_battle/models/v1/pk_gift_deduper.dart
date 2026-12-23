@@ -1,0 +1,98 @@
+import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
+
+/// Where a PK gift reached this phone from.
+enum PkGiftSource { ownSend, giftEvent, scoreUpdate }
+
+/// Shows each PK gift once.
+///
+/// The same gift can arrive up to three times: from our own send, the
+/// `PK_GIFT_RECEIVED` event and `lastGift` on a score update. The old check
+/// blocked the same gift from the same person for 20 seconds, so sending a
+/// Rose twice showed only the first.
+class PkGiftDeduper {
+  PkGiftDeduper({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  static const _ownEchoWindow = Duration(seconds: 15);
+  static const _otherSourceWindow = Duration(seconds: 4);
+
+  final DateTime Function() _now;
+  final Set<String> _eventIds = {};
+
+  /// Own sends still waiting for their copy back, per source.
+  final Map<String, List<DateTime>> _ownEchoes = {};
+  final Map<String, ({PkGiftSource source, DateTime at})> _last = {};
+  bool _hasGiftEvents = false;
+
+  void reset() {
+    _eventIds.clear();
+    _ownEchoes.clear();
+    _last.clear();
+    _hasGiftEvents = false;
+  }
+
+  bool accept(
+    PkGiftEvent event, {
+    required PkGiftSource source,
+    required String selfUserId,
+  }) {
+    final now = _now();
+    final key =
+        '${event.giftId}|${event.senderId}|${event.quantity}|'
+        '${event.targetSide.name}';
+
+    if (source == PkGiftSource.ownSend) {
+      for (final echo in [PkGiftSource.giftEvent, PkGiftSource.scoreUpdate]) {
+        _ownEchoes.putIfAbsent('${echo.name}|$key', () => []).add(now);
+      }
+      return true;
+    }
+
+    if (source == PkGiftSource.giftEvent) _hasGiftEvents = true;
+
+    if (event.senderId.isNotEmpty && event.senderId == selfUserId) {
+      final echoes = _ownEchoes['${source.name}|$key'];
+      echoes?.removeWhere((at) => now.difference(at) > _ownEchoWindow);
+      if (echoes != null && echoes.isNotEmpty) {
+        echoes.removeAt(0);
+        if (event.eventId.isNotEmpty) _eventIds.add(event.eventId);
+        return false;
+      }
+    }
+
+    if (event.eventId.isNotEmpty && !_eventIds.add(event.eventId)) return false;
+
+    // Score updates repeat the last gift; the gift event is the better source.
+    if (source == PkGiftSource.scoreUpdate && _hasGiftEvents) return false;
+
+    final last = _last[key];
+    if (last != null) {
+      final age = now.difference(last.at);
+      if (last.source != source && age < _otherSourceWindow) return false;
+      if (source == PkGiftSource.scoreUpdate && age < _otherSourceWindow) {
+        return false;
+      }
+    }
+    _last[key] = (source: source, at: now);
+    return true;
+  }
+}
+
+/// Whether the PK gift endpoint refused because it does not know this battle,
+/// so the gift should go through the normal room gift API instead.
+///
+/// A missing reply returns false: that gift may have been taken, and sending it
+/// again would charge the viewer twice.
+bool pkGiftNeedsRoomSend(Map<String, dynamic>? body) {
+  if (body == null || body['success'] == true || body['statusCode'] == 1) {
+    return false;
+  }
+  final message = (body['message'] ?? '').toString().toLowerCase();
+  if (message.contains('cannot post')) return true;
+  final aboutBattle =
+      message.contains('pk') ||
+      message.contains('battle') ||
+      message.contains('session') ||
+      message.contains('route');
+  return aboutBattle &&
+      (message.contains('not found') || message.contains('does not exist'));
+}

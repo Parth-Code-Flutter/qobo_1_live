@@ -4,20 +4,18 @@ import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controll
 
 import '../controllers/live_broadcast_controller.dart';
 import 'in_room_pk_stage_overlay.dart';
+import 'pk_arena_effects.dart';
 
-/// Shared in-room PK stage used by live streaming (and any room without the
-/// audio seat grid). Mirrors the audio-room PK slot sizing.
+/// PK stage for live streaming. Edge to edge, so the cameras fill the screen.
 class LiveRoomPkStageSlot extends StatelessWidget {
   const LiveRoomPkStageSlot({
     super.key,
     this.minHeight = 240,
     this.maxHeightCap = 480,
-    this.padding,
   });
 
   final double minHeight;
   final double maxHeightCap;
-  final EdgeInsetsGeometry? padding;
 
   @override
   Widget build(BuildContext context) {
@@ -26,49 +24,200 @@ class LiveRoomPkStageSlot extends StatelessWidget {
       if (!live.isInRoomPkActive || !Get.isRegistered<PkV1Controller>()) {
         return const SizedBox.shrink();
       }
+      final canFollow = !live.isHost.value && !live.isFollowingHost.value;
 
       return LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = MediaQuery.sizeOf(context).width < 390;
-          final stageH = constraints.maxHeight.clamp(minHeight, maxHeightCap);
-          return Padding(
-            padding: padding ??
-                EdgeInsets.fromLTRB(
-                  compact ? 8 : 10,
-                  compact ? 4 : 8,
-                  compact ? 8 : 10,
-                  0,
-                ),
-            child: InRoomPkStageOverlay(
-              controller: Get.find<PkV1Controller>(),
-              compact: compact,
-              maxHeight: stageH,
+        builder: (context, constraints) => Align(
+          alignment: Alignment.topCenter,
+          child: InRoomPkStageOverlay(
+            controller: Get.find<PkV1Controller>(),
+            compact: MediaQuery.sizeOf(context).width < 390,
+            maxHeight: constraints.maxHeight.clamp(minHeight, maxHeightCap),
+            actions: PkStageActions(
+              onGift: live.isHost.value
+                  ? null
+                  : (side) => live.openGiftsSheet(pkGiftSide: side),
+              onMoreFans: live.openViewersSheet,
+              onClose: live.isHost.value ? null : live.leaveRoom,
+              onFollow: canFollow ? live.toggleFollowHost : null,
             ),
-          );
-        },
+          ),
+        ),
       );
     });
   }
 }
 
-/// Gradient backdrop shown behind the PK split stage (matches audio-room chrome).
-class LiveRoomPkBattleBackdrop extends StatelessWidget {
-  const LiveRoomPkBattleBackdrop({super.key});
+/// "Gift Share" and "PK Time" cards beside the chat during a PK.
+class LiveRoomPkSidePanel extends StatelessWidget {
+  const LiveRoomPkSidePanel({super.key, required this.controller, this.onGift});
 
-  static const _roomTop = Color(0xFF4A073F);
-  static const _roomMid = Color(0xFF30105F);
-  static const _roomBottom = Color(0xFF07103F);
+  final PkV1Controller controller;
+  final VoidCallback? onGift;
 
   @override
   Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [_roomTop, _roomMid, _roomBottom],
-          stops: [0, 0.46, 1],
+    return Obx(() {
+      final hasScore = controller.scoreA.value + controller.scoreB.value > 0;
+      final share = controller.sideAProgress;
+      final percentA = (share * 100).round();
+      final finished = controller.stage.value == PkArenaStage.finished;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          GestureDetector(
+            onTap: onGift,
+            child: _card(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _title(
+                    const CustomPaint(
+                      size: Size(17, 17),
+                      painter: PkGiftBoxPainter(glow: false),
+                    ),
+                    'Gift Share',
+                  ),
+                  const SizedBox(height: 7),
+                  SizedBox(
+                    height: 28,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween<double>(end: share.clamp(0.3, 0.7)),
+                            duration: const Duration(milliseconds: 600),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, split, _) => Row(
+                              children: [
+                                Expanded(
+                                  flex: (split * 1000).round(),
+                                  child: _half(hasScore ? percentA : 0, true),
+                                ),
+                                Expanded(
+                                  flex: 1000 - (split * 1000).round(),
+                                  child: _half(
+                                    hasScore ? 100 - percentA : 0,
+                                    false,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          _card(
+            width: 92,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _title(
+                  const Icon(
+                    Icons.schedule_rounded,
+                    size: 14,
+                    color: Colors.white,
+                  ),
+                  'PK Time',
+                ),
+                Text(
+                  finished ? 'END' : controller.formattedTime,
+                  textScaler: TextScaler.noScaling,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                    height: 1.3,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    });
+  }
+
+  Widget _card({required Widget child, double? width}) => Container(
+    width: width,
+    padding: const EdgeInsets.all(7),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(14),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xE63A1490), Color(0xE61C0A4E)],
+      ),
+      border: Border.all(color: const Color(0xB3A06BFF), width: 1.2),
+    ),
+    child: child,
+  );
+
+  Widget _title(Widget icon, String text) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      icon,
+      const SizedBox(width: 4),
+      Flexible(
+        child: Text(
+          text,
+          maxLines: 1,
+          textScaler: TextScaler.noScaling,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w600,
+            fontSize: 11.5,
+            height: 1.3,
+          ),
         ),
+      ),
+    ],
+  );
+
+  Widget _half(int percent, bool isA) => Container(
+    height: 28,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        colors: isA
+            ? const [PkArenaColors.blueDeep, PkArenaColors.blue]
+            : const [PkArenaColors.red, PkArenaColors.redDeep],
+      ),
+    ),
+    child: Text(
+      '$percent%',
+      maxLines: 1,
+      textScaler: TextScaler.noScaling,
+      style: const TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.w800,
+        fontSize: 13,
+        height: 1,
+      ),
+    ),
+  );
+}
+
+/// Blue-versus-red arena shown behind the PK split stage.
+class LiveRoomPkBattleBackdrop extends StatelessWidget {
+  const LiveRoomPkBattleBackdrop({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const RepaintBoundary(
+      child: CustomPaint(
+        painter: PkArenaBackdropPainter(),
+        size: Size.infinite,
       ),
     );
   }

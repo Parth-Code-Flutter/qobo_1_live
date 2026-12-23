@@ -28,6 +28,7 @@ import 'package:zego_uikit_prebuilt_call/zego_uikit_prebuilt_call.dart' as call;
 import 'package:zego_uikit_prebuilt_live_streaming/zego_uikit_prebuilt_live_streaming.dart';
 import 'package:zego_uikit_signaling_plugin/zego_uikit_signaling_plugin.dart';
 
+import '../../pk_battle/controllers/pk_v1_controller.dart';
 import '../controllers/live_broadcast_controller.dart';
 import '../widgets/audio_room_stage_overlay.dart';
 import '../widgets/live_room_pk_stage_slot.dart';
@@ -119,7 +120,7 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
                         : null,
                     child: LiveRoomPkStageSlot(
                       minHeight: 280,
-                      maxHeightCap: 560,
+                      maxHeightCap: 660,
                     ),
                   ),
                 ),
@@ -1078,11 +1079,75 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
     );
   }
 
+  /// Chat, with the PK cards beside it while a battle is on.
   Widget _buildChatList() {
-    return SizedBox(
-      height: 170,
+    return Obx(() {
+      final pkActive =
+          controller.isInRoomPkActive && Get.isRegistered<PkV1Controller>();
+      return SizedBox(
+        height: pkActive ? 146 : 170,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: _buildChatMessages(pkActive: pkActive)),
+            if (pkActive)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: SizedBox(
+                  width: 134,
+                  child: LiveRoomPkSidePanel(
+                    controller: Get.find<PkV1Controller>(),
+                    onGift: controller.isHost.value
+                        ? null
+                        : controller.openLiveStreamGiftSheet,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    });
+  }
+
+  static const _chatInitialColors = [
+    Color(0xFF2F6BFF),
+    Color(0xFF1FAE4B),
+    Color(0xFFA02BE0),
+    Color(0xFFF08A00),
+    Color(0xFFE6309A),
+  ];
+
+  /// Coloured circle with the sender's first letter, as on the PK design.
+  Widget _chatInitial(String sender) {
+    final name = sender.trim();
+    return Container(
+      width: 20,
+      height: 20,
+      margin: const EdgeInsets.only(right: 7),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color:
+            _chatInitialColors[name.codeUnits.fold(0, (a, b) => a + b) %
+                _chatInitialColors.length],
+      ),
+      child: Text(
+        name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+        textScaler: TextScaler.noScaling,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+          fontSize: 11,
+          height: 1,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChatMessages({required bool pkActive}) {
+    return SizedBox.expand(
       child: Padding(
-        padding: const EdgeInsets.only(left: 12, right: 56),
+        padding: EdgeInsets.only(left: 12, right: pkActive ? 8 : 56),
         child: Obx(
           () => controller.chatMessages.isEmpty
               ? Align(
@@ -1135,10 +1200,12 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
                           }
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
+                          padding: pkActive
+                              ? const EdgeInsets.fromLTRB(6, 5, 12, 5)
+                              : const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
                           decoration: BoxDecoration(
                             color: isSystem
                                 ? const Color(0xCC4E2E90)
@@ -1156,6 +1223,8 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (pkActive && !isSystem)
+                                _chatInitial(sender.toString()),
                               if (msg['isSvip'] == true) ...[
                                 const SvipBadgeChip(compact: true),
                                 const SizedBox(width: 6),
@@ -1217,14 +1286,25 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (isLive) ...[
-            _buildLiveAudienceList(context),
-            const SizedBox(height: 8),
+            // The PK stage has its own audience strip.
+            Obx(
+              () => controller.isInRoomPkActive
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _buildLiveAudienceList(context),
+                    ),
+            ),
             LayoutBuilder(
               builder: (context, constraints) {
                 return Obx(() {
                   final actions = _liveStreamActionButtons(
                     context,
                     compact: true,
+                    // Share needs the width of a normal phone.
+                    showShare:
+                        controller.isInRoomPkActive &&
+                        constraints.maxWidth >= 360,
                   );
                   // Keep a usable composer on narrow screens and at large text sizes.
                   final inline =
@@ -1270,7 +1350,7 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
   Widget _buildChatInputField() {
     return AppTextField(
       controller: controller.chatTextController,
-      hintText: 'Say hi…',
+      hintText: controller.isInRoomPkActive ? 'Say something…' : 'Say hi…',
       fillColor: _surface,
       inputBorderRadius: BorderRadius.circular(24),
       borderColor: kColorWhite.withValues(alpha: 0.06),
@@ -1299,6 +1379,7 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
   List<Widget> _liveStreamActionButtons(
     BuildContext context, {
     required bool compact,
+    bool showShare = false,
   }) {
     return [
       // Audience can gift during live and PK. Hosts cannot.
@@ -1337,6 +1418,15 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
           color: const Color(0xFFFFC857),
           compact: compact,
           onTap: controller.openPkV1Arena,
+        ),
+      if (showShare)
+        Tooltip(
+          message: 'Share',
+          child: _bottomActionIcon(
+            Icons.reply_rounded,
+            compact: compact,
+            onTap: controller.shareRoom,
+          ),
         ),
       _bottomActionIcon(
         Icons.more_horiz_rounded,

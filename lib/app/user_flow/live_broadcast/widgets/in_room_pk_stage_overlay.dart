@@ -1,1188 +1,1381 @@
-import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_v1_battle_widgets.dart';
+import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_victory_effects.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
-import 'package:qobo_one_live/utils/text_utils/app_text.dart';
+
+import 'gift_icon_widget.dart';
+import 'pk_arena_effects.dart';
+
+/// Room actions the PK stage can trigger. Null hides that control, for rooms
+/// whose own header already has it.
+class PkStageActions {
+  const PkStageActions({
+    this.onGift,
+    this.onMoreFans,
+    this.onClose,
+    this.onFollow,
+  });
+
+  final void Function(PkBattleSide? side)? onGift;
+  final VoidCallback? onMoreFans;
+  final VoidCallback? onClose;
+  final VoidCallback? onFollow;
+}
 
 /// In-room PK Battle stage (host + audience).
 ///
-/// Layout: Top Gifters · PK BATTLE · tug-of-war · 50/50 host panes ·
-/// per-side Audience under hosts. Chat / bottom dock stay in the parent.
-class InRoomPkStageOverlay extends StatelessWidget {
+/// Host pills · score bar with the PK emblem and clock · two edge-to-edge
+/// cameras (Team A blue, Team B red) · gift rows around the gift box · audience
+/// strip. Chat and the dock stay in the parent.
+class InRoomPkStageOverlay extends StatefulWidget {
   const InRoomPkStageOverlay({
     super.key,
     required this.controller,
     this.compact = false,
     this.maxHeight,
     this.showEndButton = true,
+    this.actions = const PkStageActions(),
   });
 
   final PkV1Controller controller;
   final bool compact;
   final double? maxHeight;
   final bool showEndButton;
+  final PkStageActions actions;
 
-  static const red = Color(0xFFFF2D55);
-  static const blue = Color(0xFF2F6BFF);
+  @override
+  State<InRoomPkStageOverlay> createState() => _InRoomPkStageOverlayState();
+}
+
+class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 4),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final compact = widget.compact;
+    final actions = widget.actions;
+    // Always bound height so the host panes can shrink to fit.
+    final height =
+        widget.maxHeight ??
+        (MediaQuery.sizeOf(context).height * 0.64).clamp(340.0, 600.0);
+    // Short stages (voice rooms) keep the room for the hosts.
+    final showGiftRows = height >= 400;
+
     return Obx(() {
       final session = controller.session.value;
       final sideA = session?.sideA ?? PkSideInfo.empty;
       final sideB = session?.sideB ?? PkSideInfo.empty;
       final finished = controller.stage.value == PkArenaStage.finished;
-      final isPreview =
-          (session?.pkId ?? '').startsWith('ui_preview_');
+      final isPreview = (session?.pkId ?? '').startsWith('ui_preview_');
+      final lead = finished
+          ? 0
+          : controller.scoreA.value - controller.scoreB.value;
+      final gift = controller.lastGift.value;
+      final note = controller.connectionNote.value;
+      final countdown = controller.stage.value == PkArenaStage.starting
+          ? controller.countdownRemainingSec.value
+          : 0;
+      // The winner shows before 00:00, so the rush starts before that moment.
+      final secondsToReveal =
+          controller.remainingSeconds.value - controller.winnerRevealLeadSec;
+      final finalRush =
+          controller.stage.value == PkArenaStage.battling &&
+          secondsToReveal > 0 &&
+          secondsToReveal <= 10;
+      final isHost = controller.isSelfHost;
+      final onGift = isHost || finished ? null : actions.onGift;
 
-      Widget body = Column(
-        children: [
-          _TopGiftersAndLogo(
-            compact: compact,
-            leftGifters: controller.sideATopContributors.toList(),
-            rightGifters: controller.sideBTopContributors.toList(),
-            label: 'Top Gifters',
-          ),
-          SizedBox(height: compact ? 4 : 6),
-          _TugOfWarScoreBoard(
-            scoreA: controller.scoreA.value,
-            scoreB: controller.scoreB.value,
-            progressA: controller.sideAProgress,
-            leftName: sideA.displayName,
-            rightName: sideB.displayName,
-            timerText: finished ? 'END' : controller.formattedTime,
-            compact: compact,
-          ),
-          SizedBox(height: compact ? 4 : 6),
-          // Host panes flex so Top Gifters + score + Audience always fit
-          // inside the parent maxHeight (avoids bottom overflow).
-          Expanded(
-            child: Stack(
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: _HostVideoPane(
-                        side: sideA,
-                        accent: red,
-                        teamLabel: 'TEAM RED',
-                        hostLabel: 'HOST A',
-                        alignEnd: false,
-                        isSelf: controller.isSelfSideA,
-                        compact: compact,
-                        diamonds: controller.sideADiamonds.value,
-                        coinFlyKey: controller.hostACoinFlyKey,
-                        mockCoverAsset: isPreview
-                            ? 'assets/images/temp4.png'
-                            : null,
-                      ),
-                    ),
-                    const _PkCenterRail(),
-                    Expanded(
-                      child: _HostVideoPane(
-                        side: sideB,
-                        accent: blue,
-                        teamLabel: 'TEAM BLUE',
-                        hostLabel: 'HOST B',
-                        alignEnd: true,
-                        isSelf: !controller.isSelfSideA,
-                        compact: compact,
-                        diamonds: controller.sideBDiamonds.value,
-                        coinFlyKey: controller.hostBCoinFlyKey,
-                        mockCoverAsset: isPreview
-                            ? 'assets/images/temp2.png'
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
-                if (showEndButton && !finished && controller.isSelfHost)
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: _EndPkButton(
-                      compact: compact,
-                      onTap: controller.confirmEndEmbeddedBattle,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(height: compact ? 6 : 8),
-          _SideAudienceRow(
-            compact: compact,
-            leftAudience: controller.sideAAudience.toList(),
-            rightAudience: controller.sideBAudience.toList(),
-          ),
-          Obx(() {
-            final gift = controller.lastGift.value;
-            if (gift == null) return const SizedBox.shrink();
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-              child: _PkIncomingGiftBanner(gift: gift),
-            );
-          }),
-        ],
+      Widget pane(PkSideInfo side, {required bool isA}) => Expanded(
+        child: _HostPane(
+          side: side,
+          accent: isA ? PkArenaColors.sideA : PkArenaColors.sideB,
+          isSelf: isA == controller.isSelfSideA,
+          mockCoverAsset: isPreview
+              ? 'assets/images/${isA ? 'temp4' : 'temp2'}.png'
+              : null,
+        ),
       );
 
-      // Always bound height so Expanded host panes can shrink to fit.
-      final height = maxHeight ??
-          (MediaQuery.sizeOf(context).height * (compact ? 0.56 : 0.64))
-              .clamp(340.0, 600.0);
-      body = SizedBox(height: height, width: double.infinity, child: body);
-
-      return body;
+      return SizedBox(
+        height: height,
+        width: double.infinity,
+        child: Column(
+          children: [
+            _TopRow(
+              sideA: sideA,
+              sideB: sideB,
+              coinsA: _coins(controller.sideADiamonds.value, sideA),
+              coinsB: _coins(controller.sideBDiamonds.value, sideB),
+              keyA: controller.hostACoinFlyKey,
+              keyB: controller.hostBCoinFlyKey,
+              compact: compact,
+              onEnd: widget.showEndButton && !finished && isHost
+                  ? controller.confirmEndEmbeddedBattle
+                  : null,
+              onFollow: isHost ? null : actions.onFollow,
+              onClose: isHost ? null : actions.onClose,
+            ),
+            const SizedBox(height: 6),
+            _PowerBar(
+              scoreA: controller.scoreA.value,
+              scoreB: controller.scoreB.value,
+              progressA: controller.sideAProgress,
+              motion: _motion,
+              compact: compact,
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final h = box.maxHeight;
+                  final w = box.maxWidth;
+                  final emblem = h >= 210 ? math.min(w * 0.4, h * 0.44) : 0.0;
+                  final vs = (h * 0.2).clamp(34.0, 62.0);
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          pane(sideA, isA: true),
+                          const SizedBox(width: 1),
+                          pane(sideB, isA: false),
+                        ],
+                      ),
+                      if (h >= 240) ...[
+                        _neonCrown(left: 8, color: PkArenaColors.blueIce),
+                        _neonCrown(right: 8, color: const Color(0xFFFF5C7F)),
+                      ],
+                      // Emblem and clock hang from the score bar.
+                      Positioned(
+                        top: compact ? -36 : -40,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: Column(
+                            children: [
+                              _PkEmblem(width: compact ? 74 : 84),
+                              _ClockTab(
+                                text: finished
+                                    ? 'END'
+                                    : controller.formattedTime,
+                                finalRush: finalRush,
+                                motion: _motion,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: emblem > 0 ? h * 0.27 : h * 0.4,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: _VsMark(
+                              motion: _motion,
+                              size: vs,
+                              countdown: countdown,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (emblem > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: showGiftRows ? -4 : 4,
+                          child: IgnorePointer(
+                            child: Center(
+                              child: _PkEmblem(width: emblem, ribbon: true),
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        left: 6,
+                        right: 6,
+                        bottom: 6,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: _TeamLabel(
+                                isA: true,
+                                lead: lead,
+                                onTap: onGift == null
+                                    ? null
+                                    : () => onGift(PkBattleSide.a),
+                              ),
+                            ),
+                            SizedBox(width: emblem > 0 ? emblem * 0.86 : 40),
+                            Expanded(
+                              child: _TeamLabel(
+                                isA: false,
+                                lead: -lead,
+                                onTap: onGift == null
+                                    ? null
+                                    : () => onGift(PkBattleSide.b),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (note.isNotEmpty)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: h * 0.2,
+                          child: Center(child: _NotePill(text: note)),
+                        ),
+                      // Without gift rows the newest gift shows on the camera.
+                      if (gift != null && !showGiftRows)
+                        Positioned(
+                          left: 6,
+                          right: 6,
+                          bottom: 56,
+                          child: Align(
+                            alignment: gift.targetSide == PkBattleSide.b
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: SizedBox(
+                              width: w * 0.46,
+                              child: _GiftRow.gift(
+                                key: ObjectKey(gift),
+                                gift: gift,
+                                isA: gift.targetSide != PkBattleSide.b,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            if (showGiftRows)
+              _GiftZone(
+                giftsA: controller.recentGiftsA.toList(),
+                giftsB: controller.recentGiftsB.toList(),
+                fansA: controller.sideATopContributors.toList(),
+                fansB: controller.sideBTopContributors.toList(),
+                motion: _motion,
+                onGift: onGift == null ? null : () => onGift(null),
+              ),
+            SizedBox(height: showGiftRows ? 6 : 4),
+            _AudienceStrip(
+              fans: [
+                ...controller.sideATopContributors,
+                ...controller.sideBTopContributors,
+              ]..sort((a, b) => b.points.compareTo(a.points)),
+              viewers: [
+                ...controller.sideAAudience,
+                ...controller.sideBAudience,
+              ],
+              onMoreFans: actions.onMoreFans,
+            ),
+          ],
+        ),
+      );
     });
   }
-}
 
-// ---------------------------------------------------------------------------
-// Top: gifters + PK BATTLE logo
-// ---------------------------------------------------------------------------
-
-class _TopGiftersAndLogo extends StatelessWidget {
-  const _TopGiftersAndLogo({
-    required this.compact,
-    required this.leftGifters,
-    required this.rightGifters,
-    this.label = 'Top Gifters',
-  });
-
-  final bool compact;
-  final List<PkAudienceMember> leftGifters;
-  final List<PkAudienceMember> rightGifters;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: _GifterCluster(
-            members: leftGifters,
-            accent: InRoomPkStageOverlay.red,
-            alignEnd: false,
-            compact: compact,
-            label: label,
+  Widget _neonCrown({double? left, double? right, required Color color}) {
+    return Positioned(
+      left: left,
+      right: right,
+      top: 10,
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            size: const Size(54, 40),
+            painter: PkNeonCrownPainter(color: color, motion: _motion),
           ),
         ),
-        Padding(
-          padding: EdgeInsets.only(top: compact ? 2 : 4, left: 6, right: 6),
-          child: const _PkBattleLogo(),
-        ),
-        Expanded(
-          child: _GifterCluster(
-            members: rightGifters,
-            accent: InRoomPkStageOverlay.blue,
-            alignEnd: true,
-            compact: compact,
-            label: label,
-          ),
-        ),
-      ],
+      ),
     );
+  }
+
+  static int _coins(int live, PkSideInfo side) {
+    if (live > 0) return live;
+    return side.earnings > 0 ? side.earnings : side.diamonds;
   }
 }
 
-/// Room audience under each host pane (sideA left / sideB right).
-class _SideAudienceRow extends StatelessWidget {
-  const _SideAudienceRow({
+const _textShadow = [Shadow(color: Color(0xB3000000), blurRadius: 4)];
+const _panel = Color(0xCC160A36);
+
+// ---------------------------------------------------------------------------
+// Host pills
+// ---------------------------------------------------------------------------
+
+class _TopRow extends StatelessWidget {
+  const _TopRow({
+    required this.sideA,
+    required this.sideB,
+    required this.coinsA,
+    required this.coinsB,
+    required this.keyA,
+    required this.keyB,
     required this.compact,
-    required this.leftAudience,
-    required this.rightAudience,
+    this.onEnd,
+    this.onFollow,
+    this.onClose,
   });
 
+  final PkSideInfo sideA;
+  final PkSideInfo sideB;
+  final int coinsA;
+  final int coinsB;
+  final GlobalKey keyA;
+  final GlobalKey keyB;
   final bool compact;
-  final List<PkAudienceMember> leftAudience;
-  final List<PkAudienceMember> rightAudience;
+  final VoidCallback? onEnd;
+  final VoidCallback? onFollow;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: _GifterCluster(
-              members: leftAudience,
-              accent: InRoomPkStageOverlay.red,
-              alignEnd: false,
-              compact: compact,
-              label: 'Audience',
-              avatarSize: compact ? 46 : 50,
+      child: SizedBox(
+        height: compact ? 42 : 46,
+        child: Row(
+          children: [
+            Expanded(
+              child: _HostPill(
+                side: sideA,
+                coins: coinsA,
+                coinFlyKey: keyA,
+                accent: PkArenaColors.sideA,
+              ),
             ),
-          ),
-          SizedBox(width: compact ? 12 : 20),
-          Expanded(
-            child: _GifterCluster(
-              members: rightAudience,
-              accent: InRoomPkStageOverlay.blue,
-              alignEnd: true,
-              compact: compact,
-              label: 'Audience',
-              avatarSize: compact ? 46 : 50,
+            const SizedBox(width: 5),
+            if (onEnd != null)
+              _PinkButton(label: 'End PK', onTap: onEnd!)
+            else if (onFollow != null)
+              _PinkButton(label: '+ Follow', onTap: onFollow!),
+            const SizedBox(width: 5),
+            Expanded(
+              child: _HostPill(
+                side: sideB,
+                coins: coinsB,
+                coinFlyKey: keyB,
+                accent: PkArenaColors.sideB,
+              ),
             ),
-          ),
-        ],
+            if (onClose != null)
+              IconButton(
+                onPressed: onClose,
+                tooltip: 'Leave room',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                icon: const Icon(
+                  Icons.close_rounded,
+                  color: Colors.white,
+                  size: 26,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _PkBattleLogo extends StatelessWidget {
-  const _PkBattleLogo();
+class _HostPill extends StatelessWidget {
+  const _HostPill({
+    required this.side,
+    required this.coins,
+    required this.coinFlyKey,
+    required this.accent,
+  });
+
+  final PkSideInfo side;
+  final int coins;
+  final GlobalKey coinFlyKey;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) {
+    final name = side.displayName.trim().isEmpty
+        ? 'Host'
+        : side.displayName.trim();
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
+      padding: const EdgeInsets.fromLTRB(3, 3, 8, 3),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0x66FF2D55), Color(0x662F6BFF)],
-        ),
-        border: Border.all(color: const Color(0xFFFFD56A).withValues(alpha: 0.7)),
-        boxShadow: [
-          BoxShadow(
-            color: InRoomPkStageOverlay.red.withValues(alpha: 0.35),
-            blurRadius: 12,
-            offset: const Offset(-3, 0),
-          ),
-          BoxShadow(
-            color: InRoomPkStageOverlay.blue.withValues(alpha: 0.35),
-            blurRadius: 12,
-            offset: const Offset(3, 0),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(99),
+        color: _panel,
+        border: Border.all(color: accent.withValues(alpha: 0.75)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         children: [
-          ShaderMask(
-            blendMode: BlendMode.srcIn,
-            shaderCallback: (bounds) => const LinearGradient(
-              colors: [Color(0xFFFF7A9A), Color(0xFFFFD56A), Color(0xFF7EB6FF)],
-            ).createShader(bounds),
-            child: const Text(
-              'PK',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
-                fontStyle: FontStyle.italic,
-                letterSpacing: 0.5,
-                height: 1,
-              ),
-            ),
-          ),
-          Text(
-            'BATTLE',
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 2.4,
-              color: Colors.white.withValues(alpha: 0.95),
-              height: 1.15,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Glowing seam between the two host cameras.
-class _PkCenterRail extends StatelessWidget {
-  const _PkCenterRail();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 10,
-      child: Center(
-        child: Container(
-          width: 2,
-          margin: const EdgeInsets.symmetric(vertical: 18),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(99),
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color(0x00FFD56A),
-                Color(0xFFFFD56A),
-                Color(0x00FFD56A),
-              ],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFFFFD56A).withValues(alpha: 0.7),
-                blurRadius: 8,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _GifterCluster extends StatelessWidget {
-  const _GifterCluster({
-    required this.members,
-    required this.accent,
-    required this.alignEnd,
-    required this.compact,
-    this.label = 'Top Gifters',
-    this.avatarSize,
-  });
-
-  final List<PkAudienceMember> members;
-  final Color accent;
-  final bool alignEnd;
-  final bool compact;
-  final String label;
-  final double? avatarSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final visible = members.take(3).toList();
-    final size = avatarSize ?? (compact ? 26.0 : 30.0);
-    // Overlap without negative SizedBox widths (those crash layout).
-    final overlap = size * 0.32;
-
-    return Column(
-      crossAxisAlignment:
-          alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(99),
-            color: accent.withValues(alpha: 0.18),
-            border: Border.all(color: accent.withValues(alpha: 0.45)),
-          ),
-          child: AppText(
-            text: label,
-            fontSize: 9,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 5),
-        if (visible.isEmpty)
-          const AppText(text: '—', fontSize: 10, color: Colors.white38)
-        else
-          SizedBox(
-            height: size + 12,
-            width: size + (visible.length - 1) * (size - overlap) + 6,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                for (var i = 0; i < visible.length; i++)
-                  Positioned(
-                    left: alignEnd
-                        ? null
-                        : i * (size - overlap),
-                    right: alignEnd
-                        ? i * (size - overlap)
-                        : null,
-                    child: _RankedAvatar(
-                      member: visible[i],
-                      rank: i + 1,
-                      accent: accent,
-                      size: size,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _RankedAvatar extends StatelessWidget {
-  const _RankedAvatar({
-    required this.member,
-    required this.rank,
-    required this.accent,
-    required this.size,
-  });
-
-  final PkAudienceMember member;
-  final int rank;
-  final Color accent;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        AppUserAvatar(
-          name: member.displayName,
-          imageUrl: member.avatarUrl,
-          frameUrl: member.frameUrl.isEmpty ? null : member.frameUrl,
-          frameSeed: member.userId.isNotEmpty
-              ? member.userId
-              : member.displayName,
-          size: size,
-          showFrame: true,
-        ),
-        Positioned(
-          right: -2,
-          bottom: -2,
-          child: Container(
-            width: 13,
-            height: 13,
-            alignment: Alignment.center,
+          Container(
+            key: coinFlyKey,
+            padding: const EdgeInsets.all(1.8),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: accent,
-              border: Border.all(color: Colors.white, width: 1),
+              gradient: LinearGradient(colors: [PkArenaColors.gold, accent]),
             ),
+            child: AppUserAvatar(
+              name: name,
+              imageUrl: side.avatarUrl,
+              frameUrl: side.frameUrl.isEmpty ? null : side.frameUrl,
+              size: 32,
+              showFrame: side.frameUrl.isNotEmpty,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            // Shrinks instead of overflowing when the phone uses large text.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 92),
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                            height: 1.3,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                      const CustomPaint(
+                        size: Size(14, 11),
+                        painter: PkCrownPainter(),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const AppCoinIcon(size: 11),
+                      const SizedBox(width: 2),
+                      _stat(pkCompactNumber(coins)),
+                      if (side.followerCount > 0) ...[
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.favorite_rounded,
+                          size: 11,
+                          color: Color(0xFFFF6AC1),
+                        ),
+                        const SizedBox(width: 2),
+                        _stat(pkCompactNumber(side.followerCount)),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(String text) => Text(
+    text,
+    style: const TextStyle(
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+      fontSize: 10.5,
+      height: 1.3,
+    ),
+  );
+}
+
+class _PinkButton extends StatelessWidget {
+  const _PinkButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xFFFF4FB0), Color(0xFFE5167A)],
+          ),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
             child: Text(
-              '$rank',
+              label,
+              textScaler: TextScaler.noScaling,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 7.5,
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                height: 1.3,
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// Tug-of-war score bar + timer / VS
+// Score bar, emblem, clock
 // ---------------------------------------------------------------------------
 
-class _TugOfWarScoreBoard extends StatelessWidget {
-  const _TugOfWarScoreBoard({
+class _PowerBar extends StatelessWidget {
+  const _PowerBar({
     required this.scoreA,
     required this.scoreB,
     required this.progressA,
-    required this.leftName,
-    required this.rightName,
-    required this.timerText,
+    required this.motion,
     required this.compact,
   });
 
   final int scoreA;
   final int scoreB;
   final double progressA;
-  final String leftName;
-  final String rightName;
-  final String timerText;
+  final Animation<double> motion;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final target = progressA.clamp(0.12, 0.88);
-    final barH = compact ? 22.0 : 26.0;
-    final stackH = compact ? 54.0 : 60.0;
+    return SizedBox(
+      height: compact ? 28 : 32,
+      width: double.infinity,
+      child: TweenAnimationBuilder<double>(
+        // Both scores stay readable however one-sided the battle gets.
+        tween: Tween<double>(end: progressA.clamp(0.22, 0.78)),
+        duration: const Duration(milliseconds: 600),
+        curve: Curves.easeOutBack,
+        builder: (context, split, child) => RepaintBoundary(
+          child: CustomPaint(
+            painter: PkPowerBarPainter(
+              split: split.clamp(0.18, 0.82),
+              motion: motion,
+            ),
+            child: child,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [_score(scoreA), _score(scoreB)],
+          ),
+        ),
+      ),
+    );
+  }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: stackH,
-          width: double.infinity,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: target),
-            duration: const Duration(milliseconds: 480),
-            curve: Curves.easeOutCubic,
-            builder: (context, clamped, _) {
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  Align(
-                    alignment: Alignment.center,
-                    child: Container(
-                      height: barH,
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(barH / 2),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.28),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: InRoomPkStageOverlay.red.withValues(
-                              alpha: 0.28,
-                            ),
-                            blurRadius: 10,
-                            offset: const Offset(-4, 0),
-                          ),
-                          BoxShadow(
-                            color: InRoomPkStageOverlay.blue.withValues(
-                              alpha: 0.28,
-                            ),
-                            blurRadius: 10,
-                            offset: const Offset(4, 0),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(barH / 2),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final total = constraints.maxWidth;
-                            final leftW = (total * clamped).clamp(
-                              24.0,
-                              total - 24,
-                            );
-                            final rightW = total - leftW;
-                            return Row(
-                              children: [
-                                Container(
-                                  width: leftW,
-                                  alignment: Alignment.centerLeft,
-                                  padding: const EdgeInsets.only(left: 12),
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Color(0xFFFF1744),
-                                        Color(0xFFFF5C8A),
-                                      ],
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _compactScore(scoreA),
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: compact ? 11 : 13,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  width: rightW,
-                                  alignment: Alignment.centerRight,
-                                  padding: const EdgeInsets.only(right: 12),
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Color(0xFF5B8CFF),
-                                        Color(0xFF1E5BFF),
-                                      ],
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _compactScore(scoreB),
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: compact ? 11 : 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
+  Widget _score(int score) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: score.toDouble()),
+      duration: const Duration(milliseconds: 600),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, _) => Text(
+        value < 1000000 ? '${value.round()}' : pkCompactNumber(value.round()),
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          fontSize: compact ? 17 : 19,
+          height: 1,
+          shadows: _textShadow,
+        ),
+      ),
+    );
+  }
+}
+
+class _ClockTab extends StatelessWidget {
+  const _ClockTab({
+    required this.text,
+    required this.finalRush,
+    required this.motion,
+  });
+
+  final String text;
+  final bool finalRush;
+  final Animation<double> motion;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: motion,
+      builder: (context, child) => Transform.scale(
+        scale: finalRush ? 1 + 0.08 * math.sin(motion.value * math.pi * 16) : 1,
+        child: child,
+      ),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 3, 14, 4),
+        decoration: BoxDecoration(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(4),
+            bottom: Radius.circular(14),
+          ),
+          color: finalRush ? PkArenaColors.red : const Color(0xE6100829),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.schedule_rounded, color: Colors.white, size: 15),
+            const SizedBox(width: 5),
+            Text(
+              text,
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                height: 1.2,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Crowned, winged gold "PK", with the "Battle" ribbon when [ribbon] is set.
+class _PkEmblem extends StatelessWidget {
+  const _PkEmblem({required this.width, this.ribbon = false});
+
+  final double width;
+  final bool ribbon;
+
+  /// Holds the wings open.
+  static const _open = AlwaysStoppedAnimation<double>(2.1);
+
+  @override
+  Widget build(BuildContext context) {
+    final w = width;
+    return RepaintBoundary(
+      child: SizedBox(
+        width: w,
+        height: w * (ribbon ? 0.76 : 0.5),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.topCenter,
+          children: [
+            Positioned(
+              top: w * 0.02,
+              child: CustomPaint(
+                size: Size(w * 1.12, w * 0.56),
+                painter: PkVictoryWingsPainter(
+                  clock: _open,
+                  tint: PkArenaColors.goldDeep,
+                ),
+              ),
+            ),
+            CustomPaint(
+              size: Size(w * 0.34, w * 0.23),
+              painter: const PkCrownPainter(),
+            ),
+            Positioned(
+              top: w * 0.17,
+              child: _GoldText('PK', size: w * 0.33),
+            ),
+            if (ribbon)
+              Positioned(
+                bottom: 0,
+                child: CustomPaint(
+                  size: Size(w * 0.94, w * 0.3),
+                  painter: const PkRibbonPainter(),
+                  child: SizedBox(
+                    width: w * 0.94,
+                    height: w * 0.27,
+                    child: Center(
+                      child: Text(
+                        'Battle',
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontStyle: FontStyle.italic,
+                          fontSize: w * 0.165,
+                          height: 1,
+                          shadows: _textShadow,
                         ),
                       ),
                     ),
                   ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 10 : 12,
-                          vertical: compact ? 3 : 4,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF1A1028), Color(0xFF0C0C14)],
-                          ),
-                          border: Border.all(
-                            color: const Color(0xFFFFD56A).withValues(alpha: 0.7),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: InRoomPkStageOverlay.red.withValues(
-                                alpha: 0.55,
-                              ),
-                              blurRadius: 14,
-                              offset: const Offset(-5, 0),
-                            ),
-                            BoxShadow(
-                              color: InRoomPkStageOverlay.blue.withValues(
-                                alpha: 0.55,
-                              ),
-                              blurRadius: 14,
-                              offset: const Offset(5, 0),
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          timerText,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w900,
-                            fontSize: compact ? 12 : 14,
-                            letterSpacing: 0.8,
-                            height: 1.1,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Container(
-                        width: compact ? 22 : 24,
-                        height: compact ? 22 : 24,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFFF2D55), Color(0xFF2F6BFF)],
-                          ),
-                          border: Border.all(
-                            color: const Color(0xFFFFD56A),
-                            width: 1.6,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFFFFD56A).withValues(
-                                alpha: 0.45,
-                              ),
-                              blurRadius: 8,
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          'VS',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w900,
-                            fontSize: compact ? 8 : 9,
-                            height: 1,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Gold lettering with a dark rim, readable over any camera picture.
+class _GoldText extends StatelessWidget {
+  const _GoldText(this.text, {required this.size});
+
+  final String text;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontSize: size,
+      fontWeight: FontWeight.w900,
+      fontStyle: FontStyle.italic,
+      height: 1,
+      letterSpacing: -size * 0.02,
+    );
+    return Stack(
+      children: [
+        Text(
+          text,
+          textScaler: TextScaler.noScaling,
+          style: style.copyWith(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = size * 0.12
+              ..color = const Color(0xFF6B2600),
           ),
         ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Expanded(
-              child: AppText(
-                text: _handle(leftName),
-                fontSize: 11,
-                color: Colors.white70,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Expanded(
-              child: AppText(
-                text: _handle(rightName),
-                fontSize: 11,
-                color: Colors.white70,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                align: TextAlign.right,
-              ),
-            ),
-          ],
+        ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFFFFBE0), PkArenaColors.gold, Color(0xFFFF8A00)],
+            stops: [0.12, 0.5, 0.9],
+          ).createShader(bounds),
+          child: Text(text, textScaler: TextScaler.noScaling, style: style),
         ),
       ],
     );
   }
 }
 
+/// VS between the cameras. Shows the start countdown before the battle.
+class _VsMark extends StatelessWidget {
+  const _VsMark({
+    required this.motion,
+    required this.size,
+    required this.countdown,
+  });
+
+  final Animation<double> motion;
+  final double size;
+  final int countdown;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: motion,
+      builder: (context, child) => Transform.scale(
+        scale: 1 + 0.05 * math.sin(motion.value * math.pi * 6),
+        child: child,
+      ),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [Color(0x99FFB347), Color(0x00FFB347)],
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(size * 0.22),
+          child: _GoldText(countdown > 0 ? '$countdown' : 'VS', size: size),
+        ),
+      ),
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
-// Host panes — full-bleed video / mock cover (matches reference)
+// Host cameras
 // ---------------------------------------------------------------------------
 
-class _HostVideoPane extends StatelessWidget {
-  const _HostVideoPane({
+class _HostPane extends StatelessWidget {
+  const _HostPane({
     required this.side,
     required this.accent,
-    required this.teamLabel,
-    required this.hostLabel,
-    required this.alignEnd,
     required this.isSelf,
-    required this.compact,
-    this.diamonds = 0,
-    this.coinFlyKey,
     this.mockCoverAsset,
   });
 
   final PkSideInfo side;
   final Color accent;
-  final String teamLabel;
-  final String hostLabel;
-  final bool alignEnd;
   final bool isSelf;
-  final bool compact;
-  /// PK session earnings for this host (`earnings` from side / score events).
-  final int diamonds;
-  final GlobalKey? coinFlyKey;
   final String? mockCoverAsset;
 
   @override
   Widget build(BuildContext context) {
-    final name = side.displayName.isEmpty
-        ? (isSelf ? 'You' : 'Host')
-        : side.displayName;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 2),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: accent.withValues(alpha: 0.75), width: 1.4),
-        boxShadow: [
-          BoxShadow(
-            color: accent.withValues(alpha: 0.32),
-            blurRadius: 16,
-            spreadRadius: 0.4,
-          ),
-        ],
-      ),
+    return ClipRect(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Edge-to-edge host visual (ref: live video fill, not framed avatar).
           if (mockCoverAsset != null)
-            Image.asset(
-              mockCoverAsset!,
-              fit: BoxFit.cover,
-              alignment: Alignment.center,
-            )
+            Image.asset(mockCoverAsset!, fit: BoxFit.cover)
           else
             PkHostLiveVideoFill(
               userId: side.hostId,
-              name: name,
+              name: side.displayName.isEmpty
+                  ? (isSelf ? 'You' : 'Host')
+                  : side.displayName,
               imageUrl: side.avatarUrl,
               preferLocalUser: isSelf,
             ),
-          Positioned(
-            top: 8,
-            left: 8,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          // Team colour at the edges; the face stays clear.
+          IgnorePointer(
+            child: DecoratedBox(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(99),
-                color: Colors.black.withValues(alpha: 0.45),
-                border: Border.all(color: accent.withValues(alpha: 0.8)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: accent,
-                      boxShadow: [
-                        BoxShadow(color: accent, blurRadius: 6),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  const Text(
-                    'LIVE',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ],
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    accent.withValues(alpha: 0.32),
+                    accent.withValues(alpha: 0),
+                    accent.withValues(alpha: 0),
+                    Color.lerp(
+                      accent,
+                      Colors.black,
+                      0.35,
+                    )!.withValues(alpha: 0.75),
+                  ],
+                  stops: const [0, 0.22, 0.6, 1],
+                ),
               ),
             ),
           ),
-          // Bottom readable gradient for team + host card.
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.transparent,
-                  Colors.black.withValues(alpha: 0.05),
-                  Colors.black.withValues(alpha: 0.72),
-                ],
-                stops: const [0.45, 0.68, 1],
+        ],
+      ),
+    );
+  }
+}
+
+/// "Team A" / "Team B" with how far ahead or behind that side is.
+class _TeamLabel extends StatelessWidget {
+  const _TeamLabel({required this.isA, required this.lead, this.onTap});
+
+  final bool isA;
+
+  /// Points ahead of the other side. Negative when behind, 0 on a tie.
+  final int lead;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = isA
+        ? const [PkArenaColors.blueDeep, PkArenaColors.blue]
+        : const [PkArenaColors.red, PkArenaColors.redDeep];
+    const crown = CustomPaint(size: Size(26, 20), painter: PkCrownPainter());
+    return Semantics(
+      button: onTap != null,
+      label: onTap == null ? null : 'Send a gift to Team ${isA ? 'A' : 'B'}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: isA ? Alignment.bottomLeft : Alignment.bottomRight,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(99),
+                  gradient: LinearGradient(colors: colors),
+                  border: Border.all(
+                    color: lead > 0 ? PkArenaColors.gold : Colors.white70,
+                    width: lead > 0 ? 1.8 : 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isA) ...[crown, const SizedBox(width: 5)],
+                    Text(
+                      isA ? 'Team A' : 'Team B',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontStyle: FontStyle.italic,
+                        fontSize: 16,
+                        height: 1.2,
+                        shadows: _textShadow,
+                      ),
+                    ),
+                    if (!isA) ...[const SizedBox(width: 5), crown],
+                  ],
+                ),
               ),
-            ),
-          ),
-          Positioned(
-            left: 8,
-            right: 8,
-            bottom: 8,
-            child: Column(
-              crossAxisAlignment: alignEnd
-                  ? CrossAxisAlignment.end
-                  : CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  teamLabel,
-                  style: TextStyle(
-                    color: accent,
-                    fontWeight: FontWeight.w900,
-                    fontSize: compact ? 11 : 12,
-                    letterSpacing: 1.1,
-                    shadows: const [
-                      Shadow(color: Colors.black87, blurRadius: 6),
+              if (lead != 0) ...[
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(99),
+                    color: const Color(0xB3000000),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        lead > 0
+                            ? 'Leading +${pkCompactNumber(lead)}'
+                            : '${pkCompactNumber(lead)} behind',
+                        style: TextStyle(
+                          color: lead > 0
+                              ? const Color(0xFFFFE27A)
+                              : Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontStyle: FontStyle.italic,
+                          fontSize: 12,
+                          height: 1.2,
+                        ),
+                      ),
+                      if (lead > 0)
+                        const Icon(
+                          Icons.local_fire_department_rounded,
+                          size: 15,
+                          color: Color(0xFFFF8A1E),
+                        ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 6),
-                _HostInfoCard(
-                  name: name,
-                  hostLabel: hostLabel,
-                  avatarUrl: side.avatarUrl,
-                  frameUrl: side.frameUrl,
-                  frameSeed: side.hostId,
-                  accent: accent,
-                  fans: side.followerCount,
-                  earnings: diamonds > 0
-                      ? diamonds
-                      : (side.earnings > 0 ? side.earnings : side.diamonds),
-                  compact: compact,
-                  alignEnd: alignEnd,
-                  coinFlyKey: coinFlyKey,
-                ),
               ],
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _HostInfoCard extends StatelessWidget {
-  const _HostInfoCard({
-    required this.name,
-    required this.hostLabel,
-    required this.avatarUrl,
-    required this.accent,
-    required this.fans,
-    required this.compact,
-    required this.alignEnd,
-    this.earnings = 0,
-    this.frameUrl = '',
-    this.frameSeed = '',
-    this.coinFlyKey,
+class _NotePill extends StatelessWidget {
+  const _NotePill({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(99),
+        color: const Color(0xD9000000),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(color: Colors.white, fontSize: 11),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Gift rows around the gift box
+// ---------------------------------------------------------------------------
+
+class _GiftZone extends StatelessWidget {
+  const _GiftZone({
+    required this.giftsA,
+    required this.giftsB,
+    required this.fansA,
+    required this.fansB,
+    required this.motion,
+    this.onGift,
   });
 
-  final String name;
-  final String hostLabel;
-  final String avatarUrl;
-  final String frameUrl;
-  final String frameSeed;
-  final Color accent;
-  final int fans;
-  final int earnings;
-  final bool compact;
-  final bool alignEnd;
-  final GlobalKey? coinFlyKey;
+  final List<PkGiftEvent> giftsA;
+  final List<PkGiftEvent> giftsB;
+  final List<PkAudienceMember> fansA;
+  final List<PkAudienceMember> fansB;
+  final Animation<double> motion;
+  final VoidCallback? onGift;
 
   @override
   Widget build(BuildContext context) {
-    final avatarSize = compact ? 34.0 : 40.0;
-    final avatar = Container(
-      key: coinFlyKey,
-      padding: const EdgeInsets.all(1),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: accent.withValues(alpha: 0.55),
-            blurRadius: 12,
-            spreadRadius: 0.5,
-          ),
-        ],
-      ),
-      child: AppUserAvatar(
-        name: name,
-        imageUrl: avatarUrl,
-        frameUrl: frameUrl.isEmpty ? null : frameUrl,
-        frameSeed: frameSeed.isNotEmpty ? frameSeed : name,
-        size: avatarSize,
-        showFrame: true,
-      ),
-    );
-
-    final text = Column(
-      crossAxisAlignment:
-          alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          hostLabel,
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w800,
-            fontSize: 10,
-            letterSpacing: 0.4,
-          ),
-        ),
-        Text(
-          _handle(name),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.95),
-            fontWeight: FontWeight.w700,
-            fontSize: compact ? 11 : 12,
-          ),
-        ),
-        if (earnings > 0)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const AppCoinIcon(size: 11),
-              const SizedBox(width: 3),
-              Text(
-                _compactScore(earnings),
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.85),
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          )
-        else
-          Text(
-            fans > 0 ? '${_compactScore(fans)} Fans' : 'Live now',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.65),
-              fontSize: 9,
-            ),
-          ),
-      ],
-    );
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-      constraints: const BoxConstraints(maxWidth: 168),
-      padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          colors: [
-            accent.withValues(alpha: 0.28),
-            Colors.black.withValues(alpha: 0.42),
-          ],
-        ),
-        border: Border.all(color: accent.withValues(alpha: 0.55)),
-        boxShadow: [
-          BoxShadow(
-            color: accent.withValues(alpha: 0.28),
-            blurRadius: 12,
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: alignEnd
-            ? [
-                Flexible(child: text),
-                const SizedBox(width: 8),
-                avatar,
-              ]
-            : [
-                avatar,
-                const SizedBox(width: 8),
-                Flexible(child: text),
-              ],
-        ),
-      ),
-    ),
-    );
-  }
-}
-
-class _EndPkButton extends StatelessWidget {
-  const _EndPkButton({required this.onTap, required this.compact});
-
-  final VoidCallback onTap;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 8 : 10,
-            vertical: compact ? 5 : 6,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: const LinearGradient(
-              colors: [Color(0xFFFF5C7A), Color(0xFFE53935)],
-            ),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.45)),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFFFF2D55).withValues(alpha: 0.45),
-                blurRadius: 12,
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.close_rounded,
-                color: Colors.white,
-                size: compact ? 13 : 14,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                'End PK',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w800,
-                  fontSize: compact ? 10 : 11,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PkIncomingGiftBanner extends StatelessWidget {
-  const _PkIncomingGiftBanner({required this.gift});
-
-  final PkGiftEvent gift;
-
-  @override
-  Widget build(BuildContext context) {
-    final sideColor = gift.targetSide == PkBattleSide.b
-        ? InRoomPkStageOverlay.blue
-        : InRoomPkStageOverlay.red;
-    final sideLabel =
-        gift.targetSide == PkBattleSide.b ? 'Team Blue' : 'Team Red';
-    return Material(
-      color: Colors.transparent,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            colors: [
-              sideColor.withValues(alpha: 0.35),
-              Colors.black.withValues(alpha: 0.72),
-            ],
-          ),
-          border: Border.all(color: sideColor.withValues(alpha: 0.85)),
-          boxShadow: [
-            BoxShadow(
-              color: sideColor.withValues(alpha: 0.4),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+      child: SizedBox(
+        height: 74,
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            AppUserAvatar(
-              name: gift.senderName.isEmpty ? 'Viewer' : gift.senderName,
-              imageUrl: gift.senderAvatar,
-              frameSeed: gift.senderId.isNotEmpty
-                  ? gift.senderId
-                  : gift.senderName,
-              size: 28,
-              showFrame: true,
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    gift.senderName.isEmpty ? 'Viewer' : gift.senderName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12,
+            Expanded(child: _rows(giftsA, fansA, isA: true)),
+            Semantics(
+              button: onGift != null,
+              label: 'Send a gift',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onGift,
+                child: SizedBox(
+                  width: 84,
+                  height: 74,
+                  child: AnimatedBuilder(
+                    animation: motion,
+                    builder: (context, child) => Transform.scale(
+                      scale: 1 + 0.05 * math.sin(motion.value * math.pi * 4),
+                      child: child,
+                    ),
+                    child: const RepaintBoundary(
+                      child: CustomPaint(painter: PkGiftBoxPainter()),
                     ),
                   ),
-                  Text(
-                    'sent ${gift.giftName.isEmpty ? 'a gift' : gift.giftName}'
-                    '${gift.quantity > 1 ? ' x${gift.quantity}' : ''}'
-                    ' → $sideLabel',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            Expanded(child: _rows(giftsB, fansB, isA: false)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Newest gifts first; top fans fill the rows no gift has used yet.
+  Widget _rows(
+    List<PkGiftEvent> gifts,
+    List<PkAudienceMember> fans, {
+    required bool isA,
+  }) {
+    final senders = {for (final g in gifts) g.senderId};
+    final rows = <Widget>[
+      for (final g in gifts.take(2))
+        _GiftRow.gift(key: ObjectKey(g), gift: g, isA: isA),
+      for (final f in fans.where((f) => !senders.contains(f.userId)))
+        _GiftRow.fan(key: ValueKey('fan-${f.userId}'), fan: f, isA: isA),
+    ].take(2).toList();
+    if (rows.isEmpty) {
+      return Center(
+        child: Text(
+          onGift == null ? 'No gifts yet' : 'Be the first\nto send a gift',
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11.5,
+            height: 1.35,
+            shadows: _textShadow,
+          ),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        for (final (i, row) in rows.indexed) ...[
+          if (i > 0) const SizedBox(height: 6),
+          row,
+        ],
+      ],
+    );
+  }
+}
+
+class _GiftRow extends StatelessWidget {
+  _GiftRow.gift({super.key, required PkGiftEvent gift, required this.isA})
+    : name = gift.senderName.isEmpty ? 'Viewer' : gift.senderName,
+      avatarUrl = gift.senderAvatar,
+      detail = 'Send ${gift.giftName.isEmpty ? 'Gift' : gift.giftName}',
+      icon = gift.iconUrl.isEmpty ? '🎁' : gift.iconUrl,
+      trailing = 'x${math.max(1, gift.quantity)}';
+
+  _GiftRow.fan({super.key, required PkAudienceMember fan, required this.isA})
+    : name = fan.displayName,
+      avatarUrl = fan.avatarUrl,
+      detail = 'Top fan',
+      icon = null,
+      trailing = fan.points > 0 ? pkCompactNumber(fan.points) : '';
+
+  final bool isA;
+  final String name;
+  final String avatarUrl;
+  final String detail;
+  final String? icon;
+  final String trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isA ? PkArenaColors.sideA : PkArenaColors.sideB;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutBack,
+      builder: (context, t, child) => Transform.translate(
+        offset: Offset((isA ? -60 : 60) * (1 - t), 0),
+        child: Opacity(opacity: t.clamp(0, 1), child: child),
+      ),
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.fromLTRB(3, 0, 8, 0),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(99),
+          gradient: LinearGradient(
+            colors: [
+              Color.lerp(accent, Colors.black, 0.62)!,
+              accent.withValues(alpha: 0.7),
+            ],
+          ),
+        ),
+        child: Row(
+          children: [
+            AppUserAvatar(
+              name: name,
+              imageUrl: avatarUrl,
+              size: 27,
+              showFrame: false,
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _line(name, FontWeight.w700),
+                    _line(detail, FontWeight.w400),
+                  ],
+                ),
+              ),
+            ),
+            if (icon != null) ...[
+              const SizedBox(width: 3),
+              GiftIconWidget(icon: icon!, size: 28, emojiSize: 21),
+            ],
+            if (trailing.isNotEmpty) ...[
+              const SizedBox(width: 3),
+              Text(
+                trailing,
+                textScaler: TextScaler.noScaling,
+                style: const TextStyle(
+                  color: Color(0xFFFFE27A),
+                  fontWeight: FontWeight.w800,
+                  fontStyle: FontStyle.italic,
+                  fontSize: 14,
+                  height: 1,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _line(String text, FontWeight weight) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 82),
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: Colors.white,
+        fontWeight: weight,
+        fontSize: 10.5,
+        height: 1.25,
+      ),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Audience strip
+// ---------------------------------------------------------------------------
+
+class _AudienceStrip extends StatelessWidget {
+  const _AudienceStrip({
+    required this.fans,
+    required this.viewers,
+    this.onMoreFans,
+  });
+
+  /// Gifters, biggest first; the first wears the crown.
+  final List<PkAudienceMember> fans;
+  final List<PkAudienceMember> viewers;
+  final VoidCallback? onMoreFans;
+
+  static const _slot = 38.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final seen = <String>{};
+    final people = [
+      for (final m in [...fans, ...viewers])
+        if (seen.add(m.userId)) m,
+    ];
+    final crowned = fans.isEmpty ? '' : fans.first.userId;
+    return Container(
+      height: 46,
+      margin: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: const Color(0x99120830),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Row(
+        children: [
+          Container(
+            constraints: const BoxConstraints(maxWidth: 92),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: _panel,
+              border: Border.all(color: const Color(0x668E6BFF)),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.visibility_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        pkCompactNumber(people.length),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Text(
+                    'Live Audience',
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.78),
-                      fontSize: 10,
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      height: 1.3,
                     ),
                   ),
                 ],
               ),
             ),
-            if (gift.iconUrl.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Image.network(
-                gift.iconUrl,
-                width: 28,
-                height: 28,
-                errorBuilder: (_, __, ___) => Icon(
-                  Icons.card_giftcard_rounded,
-                  color: sideColor,
-                  size: 22,
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final fit = (box.maxWidth / _slot).floor().clamp(0, 6);
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (final m in people.take(fit))
+                      SizedBox(
+                        width: _slot,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(1.6),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  colors: [
+                                    PkArenaColors.gold,
+                                    Color(0xFFFF6AC1),
+                                  ],
+                                ),
+                              ),
+                              child: AppUserAvatar(
+                                name: m.displayName,
+                                imageUrl: m.avatarUrl,
+                                size: 29,
+                                showFrame: false,
+                              ),
+                            ),
+                            if (m.userId == crowned)
+                              const Positioned(
+                                top: -9,
+                                child: CustomPaint(
+                                  size: Size(20, 15),
+                                  painter: PkCrownPainter(),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+          if (onMoreFans != null)
+            Material(
+              color: const Color(0xFF7A2BF5),
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onMoreFans,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                  child: Text(
+                    'More\nFans >',
+                    textAlign: TextAlign.center,
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                      height: 1.2,
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
 }
 
-String _handle(String name) {
-  final trimmed = name.trim();
-  if (trimmed.isEmpty) return '@Host';
-  if (trimmed.startsWith('@')) return trimmed;
-  return '@$trimmed';
-}
-
-String _compactScore(int value) {
+String pkCompactNumber(int value) {
   final n = value.abs();
   if (n >= 1000000) {
     final v = n / 1000000;

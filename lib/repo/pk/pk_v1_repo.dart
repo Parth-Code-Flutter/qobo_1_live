@@ -173,7 +173,12 @@ class PkV1Repo {
       isShowLoader: isShowLoader,
     );
     if (response == null) return null;
-    return ApiResponseUtils.tryDecodeMap(response.body);
+    final body = ApiResponseUtils.tryDecodeMap(response.body);
+    // A missing route can answer with a page instead of JSON.
+    if (body == null && response.statusCode == 404) {
+      return {'success': false, 'message': 'PK battle not found'};
+    }
+    return body;
   }
 
   /// GET /api/v1/pk/{pkId}/gifts — gift transactions during a battle.

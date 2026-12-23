@@ -248,7 +248,7 @@ class LiveBroadcastController extends GetxController {
   var _viewerPkPollInFlight = false;
   var _viewerOpenedPk = false;
   final PkRepo _viewerPkRepo = PkRepo();
-  final Set<String> _viewerSkippedPkIds = <String>{};
+  final Map<String, int> _viewerPkMisses = <String, int>{};
   var _exitReported = false;
   var _portalCloseStarted = false;
   var _portalLockAll = false;
@@ -4899,6 +4899,7 @@ class LiveBroadcastController extends GetxController {
     String? receiverName,
     bool roomGift = true,
     bool skipFollowerPkTargetPicker = false,
+    PkBattleSide? pkGiftSide,
   }) {
     // Hosts cannot gift during an active host-vs-host PK.
     if (isInRoomPkActive && isHost.value) {
@@ -4928,11 +4929,13 @@ class LiveBroadcastController extends GetxController {
     if (roomGift && isInRoomPkActive && Get.isRegistered<PkV1Controller>()) {
       final pk = Get.find<PkV1Controller>();
       final session = pk.session.value;
+      if (Get.isBottomSheetOpen == true) return;
       Get.bottomSheet(
         PkGiftPickerSheet(
           controller: pk,
           sideA: session?.sideA ?? PkSideInfo.empty,
           sideB: session?.sideB ?? PkSideInfo.empty,
+          initialSide: pkGiftSide ?? pk.defaultGiftSide,
         ),
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
@@ -7989,7 +7992,8 @@ class LiveBroadcastController extends GetxController {
         if (isClosed || isHost.value || isInRoomPkActive) return;
         final battleId = activeBattleIdFromRoomPk(body);
         if (battleId.isEmpty) continue;
-        if (_viewerSkippedPkIds.contains(battleId)) return;
+        // One failed request used to hide the battle from this viewer for good.
+        if ((_viewerPkMisses[battleId] ?? 0) >= 24) return;
         final pk = PkV1Coordinator.ensureController();
         pk.bindLiveRoomContext(
           roomId: room,
@@ -8000,8 +8004,9 @@ class LiveBroadcastController extends GetxController {
         if (opened) {
           _viewerOpenedPk = true;
         } else {
-          // Ended or not started: do not fetch it again on every tick.
-          _viewerSkippedPkIds.add(battleId);
+          // Not started yet, over, or a failed request: try again next tick,
+          // for up to two minutes.
+          _viewerPkMisses.update(battleId, (n) => n + 1, ifAbsent: () => 1);
         }
         return;
       }

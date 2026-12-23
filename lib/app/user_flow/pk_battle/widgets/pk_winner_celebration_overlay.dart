@@ -1,22 +1,23 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/pk_arena_effects.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
-import 'package:qobo_one_live/constants/color_constants.dart';
+import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_victory_effects.dart';
+import 'package:qobo_one_live/services/gifts/lucky_tap_sound.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
-import 'package:qobo_one_live/utils/text_utils/app_text.dart';
-import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
-/// Full-screen PK winner celebration — colorful particle blast + glass card.
+/// Full-screen PK winner show: the two colours clash, the winner's colour takes
+/// the screen, wings open, the crown lands, then fireworks and confetti.
 ///
 /// Auto-dismisses after [displayDuration].
 class PkWinnerCelebrationOverlay {
   PkWinnerCelebrationOverlay._();
 
-  static const displayDuration = Duration(seconds: 5);
+  static const displayDuration = Duration(seconds: 7);
 
   static BuildContext? _dialogContext;
   static Timer? _dismissTimer;
@@ -27,28 +28,18 @@ class PkWinnerCelebrationOverlay {
   static void show({
     required PkResult result,
     PkSession? session,
+    List<PkAudienceMember> topSupporters = const [],
     required VoidCallback onFinished,
   }) {
     dismiss();
     _showing = true;
 
     final winnerSide = _effectiveWinnerSide(result);
-    final winnerInfo = _winnerInfo(result: result, session: session, side: winnerSide);
     final title = winnerSide == PkBattleSide.tie
         ? "IT'S A TIE!"
         : winnerSide == PkBattleSide.none
-            ? 'PK ENDED'
-            : 'VICTORY';
-    final winnerScore = winnerSide == PkBattleSide.a
-        ? result.scoreA
-        : winnerSide == PkBattleSide.b
-            ? result.scoreB
-            : math.max(result.scoreA, result.scoreB);
-    final subtitle = winnerSide == PkBattleSide.tie
-        ? '${result.scoreA} — ${result.scoreB}'
-        : winnerSide == PkBattleSide.none
-            ? 'Great battle · ${result.scoreA} vs ${result.scoreB}'
-            : '${winnerInfo.name} · $winnerScore pts';
+        ? 'PK ENDED'
+        : 'VICTORY';
 
     void finish() {
       _dismissTimer?.cancel();
@@ -86,14 +77,12 @@ class PkWinnerCelebrationOverlay {
           _dialogContext = dialogContext;
           return _PkWinnerCelebrationView(
             title: title,
-            subtitle: subtitle,
-            winnerName: winnerInfo.name,
-            winnerAvatar: winnerInfo.avatarUrl,
-            winnerFrameUrl: winnerInfo.frameUrl,
+            hostA: _hostInfo(session?.sideA, 'Side A'),
+            hostB: _hostInfo(session?.sideB, 'Side B'),
             scoreA: result.scoreA,
             scoreB: result.scoreB,
             winnerSide: winnerSide,
-            onCompleted: finish,
+            topSupporters: topSupporters.take(3).toList(),
           );
         },
       ),
@@ -110,7 +99,8 @@ class PkWinnerCelebrationOverlay {
     }
     if (result.scoreA > result.scoreB) return PkBattleSide.a;
     if (result.scoreB > result.scoreA) return PkBattleSide.b;
-    if (result.scoreA == result.scoreB && (result.scoreA > 0 || result.scoreB > 0)) {
+    if (result.scoreA == result.scoreB &&
+        (result.scoreA > 0 || result.scoreB > 0)) {
       return PkBattleSide.tie;
     }
     return PkBattleSide.none;
@@ -128,59 +118,36 @@ class PkWinnerCelebrationOverlay {
     _showing = false;
   }
 
-  static ({String name, String avatarUrl, String frameUrl}) _winnerInfo({
-    required PkResult result,
-    PkSession? session,
-    required PkBattleSide side,
-  }) {
-    if (session == null) {
-      return (name: 'Champion', avatarUrl: '', frameUrl: '');
-    }
-    switch (side) {
-      case PkBattleSide.a:
-        return (
-          name: session.sideA.displayName.isEmpty
-              ? 'Side A'
-              : session.sideA.displayName,
-          avatarUrl: session.sideA.avatarUrl,
-          frameUrl: session.sideA.frameUrl,
-        );
-      case PkBattleSide.b:
-        return (
-          name: session.sideB.displayName.isEmpty
-              ? 'Side B'
-              : session.sideB.displayName,
-          avatarUrl: session.sideB.avatarUrl,
-          frameUrl: session.sideB.frameUrl,
-        );
-      default:
-        return (name: 'Great battle', avatarUrl: '', frameUrl: '');
-    }
-  }
+  /// The side that takes the show; used to pick whose supporters to thank.
+  static PkBattleSide winnerOf(PkResult result) => _effectiveWinnerSide(result);
+
+  static _PkHost _hostInfo(PkSideInfo? side, String fallback) => (
+    name: (side?.displayName ?? '').isEmpty ? fallback : side!.displayName,
+    avatarUrl: side?.avatarUrl ?? '',
+    frameUrl: side?.frameUrl ?? '',
+  );
 }
+
+typedef _PkHost = ({String name, String avatarUrl, String frameUrl});
 
 class _PkWinnerCelebrationView extends StatefulWidget {
   const _PkWinnerCelebrationView({
     required this.title,
-    required this.subtitle,
-    required this.winnerName,
-    required this.winnerAvatar,
-    required this.winnerFrameUrl,
+    required this.hostA,
+    required this.hostB,
     required this.scoreA,
     required this.scoreB,
     required this.winnerSide,
-    required this.onCompleted,
+    required this.topSupporters,
   });
 
   final String title;
-  final String subtitle;
-  final String winnerName;
-  final String winnerAvatar;
-  final String winnerFrameUrl;
+  final _PkHost hostA;
+  final _PkHost hostB;
   final int scoreA;
   final int scoreB;
   final PkBattleSide winnerSide;
-  final VoidCallback onCompleted;
+  final List<PkAudienceMember> topSupporters;
 
   @override
   State<_PkWinnerCelebrationView> createState() =>
@@ -188,253 +155,138 @@ class _PkWinnerCelebrationView extends StatefulWidget {
 }
 
 class _PkWinnerCelebrationViewState extends State<_PkWinnerCelebrationView>
-    with TickerProviderStateMixin {
-  static const _pink = Color(0xFFFF2D87);
-  static const _hotPink = Color(0xFFFF5AC8);
-  static const _blue = Color(0xFF2F6BFF);
-  static const _cyan = Color(0xFF00E5FF);
-  static const _gold = Color(0xFFFFC857);
-  static const _orange = Color(0xFFFF8A3D);
-  static const _lime = Color(0xFFB8FF4A);
-  static const _violet = Color(0xFFB44DFF);
-  static const _magenta = Color(0xFFFF3DCE);
-
-  static const _partyColors = <Color>[
-    _gold,
-    _pink,
-    _hotPink,
-    _blue,
-    _cyan,
-    _violet,
-    _orange,
-    _lime,
-    _magenta,
-    Colors.white,
+    with SingleTickerProviderStateMixin {
+  static const _shadow = [
+    Shadow(color: Color(0xB3000000), blurRadius: 8, offset: Offset(0, 2)),
   ];
 
-  late final AnimationController _burst;
-  late final AnimationController _pulse;
-  late final AnimationController _cardIn;
-  late final AnimationController _shimmer;
-  late final AnimationController _rain;
-  late final List<_BurstParticle> _particles;
-  late final List<_RainSpark> _sparks;
-  final _rng = math.Random(17);
+  late final AnimationController _show = AnimationController(
+    vsync: this,
+    duration: PkWinnerCelebrationOverlay.displayDuration,
+  );
+
+  /// Seconds since the reveal; every effect reads this one clock.
+  late final Animation<double> _clock = _show.drive(
+    Tween<double>(begin: 0, end: PkVictoryBeats.total),
+  );
+
+  final _sound = LuckyTapSound();
+  Timer? _soundTimer;
+  bool _started = false;
+  bool _clashFelt = false;
+  bool _crownFelt = false;
+
+  bool get _hasWinner =>
+      widget.winnerSide == PkBattleSide.a ||
+      widget.winnerSide == PkBattleSide.b;
+
+  int get _winnerSign => switch (widget.winnerSide) {
+    PkBattleSide.a => 1,
+    PkBattleSide.b => -1,
+    _ => 0,
+  };
+
+  Color get _tint => switch (widget.winnerSide) {
+    PkBattleSide.a => PkArenaColors.sideA,
+    PkBattleSide.b => PkArenaColors.sideB,
+    _ => PkArenaColors.gold,
+  };
 
   @override
-  void initState() {
-    super.initState();
-    _particles = List.generate(110, (_) => _BurstParticle.random(_rng));
-    _sparks = List.generate(48, (_) => _RainSpark.random(_rng));
-    _burst = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3200),
-    )..forward();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    )..repeat(reverse: true);
-    _cardIn = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 720),
-    )..forward();
-    _shimmer = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat();
-    _rain = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      // Reduced motion: show the finished scene, still.
+      _show.value = 4.6 / PkVictoryBeats.total;
+      return;
+    }
+    _show
+      ..addListener(_onTick)
+      ..forward();
+  }
+
+  void _onTick() {
+    if (!_clashFelt && _clock.value >= PkVictoryBeats.clash) {
+      _clashFelt = true;
+      HapticFeedback.heavyImpact();
+    }
+    if (!_crownFelt && _clock.value >= PkVictoryBeats.crownLands) {
+      _crownFelt = true;
+      HapticFeedback.mediumImpact();
+      if (_hasWinner) _playFanfare();
+    }
+  }
+
+  /// Plays on this phone only; it is never sent into the room's audio.
+  void _playFanfare() {
+    _sound
+      ..open()
+      ..arm('treasure', 3);
+    // The player loops, so stop just before the tune would start again.
+    _soundTimer = Timer(const Duration(milliseconds: 3000), _sound.release);
   }
 
   @override
   void dispose() {
-    _burst.dispose();
-    _pulse.dispose();
-    _cardIn.dispose();
-    _shimmer.dispose();
-    _rain.dispose();
+    _soundTimer?.cancel();
+    _sound.close();
+    _show.dispose();
     super.dispose();
-  }
-
-  Color get _accent {
-    switch (widget.winnerSide) {
-      case PkBattleSide.a:
-        return _pink;
-      case PkBattleSide.b:
-        return _blue;
-      default:
-        return _gold;
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final cardScale = CurvedAnimation(
-      parent: _cardIn,
-      curve: Curves.easeOutBack,
-    );
-    final cardFade = CurvedAnimation(
-      parent: _cardIn,
-      curve: Curves.easeOut,
-    );
-
     return Material(
       color: Colors.transparent,
-      child: SizedBox.expand(
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // Deep colorful base.
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      const Color(0xFF2A0A3D).withValues(alpha: 0.94),
-                      const Color(0xFF0A1028).withValues(alpha: 0.96),
-                      const Color(0xFF1A0530).withValues(alpha: 0.95),
-                    ],
+      child: DefaultTextStyle(
+        style: const TextStyle(fontFamily: 'Poppins', color: Colors.white),
+        child: AnimatedBuilder(
+          animation: _clock,
+          builder: (_, child) {
+            final t = _clock.value;
+            final jolt = t < PkVictoryBeats.clash
+                ? 0.0
+                : 1 - PkVictoryBeats.at(t, PkVictoryBeats.clash, 0.45);
+            return Opacity(
+              opacity:
+                  1 -
+                  PkVictoryBeats.at(
+                    t,
+                    PkVictoryBeats.fadeOut,
+                    PkVictoryBeats.total - PkVictoryBeats.fadeOut,
+                  ),
+              child: Transform.translate(
+                offset: Offset(
+                  math.sin(t * 70) * 9 * jolt,
+                  math.cos(t * 58) * 7 * jolt,
+                ),
+                child: child,
+              ),
+            );
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _paint(
+                PkVictoryBackdropPainter(clock: _clock, winner: _winnerSign),
+              ),
+              _paint(PkFireworksPainter(clock: _clock, tint: _tint)),
+              SafeArea(
+                child: Align(
+                  alignment: const Alignment(0, -0.22),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox(width: 360, child: _hero()),
+                    ),
                   ),
                 ),
               ),
-            ),
-            // Team-colored side washes.
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [
-                      _pink.withValues(alpha: 0.42),
-                      Colors.transparent,
-                      _blue.withValues(alpha: 0.42),
-                    ],
-                    stops: const [0.0, 0.5, 1.0],
-                  ),
-                ),
-              ),
-            ),
-            // Animated multi-orb aurora.
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: Listenable.merge([_pulse, _shimmer]),
-                builder: (_, __) {
-                  final t = _pulse.value;
-                  final s = _shimmer.value;
-                  return Stack(
-                    children: [
-                      Positioned(
-                        left: -40 + s * 30,
-                        top: size.height * 0.12,
-                        child: _orb(_pink, 190 + t * 24, 0.38),
-                      ),
-                      Positioned(
-                        right: -50 + (1 - s) * 28,
-                        top: size.height * 0.18,
-                        child: _orb(_cyan, 170 + t * 20, 0.34),
-                      ),
-                      Positioned(
-                        left: size.width * 0.22,
-                        bottom: size.height * 0.08,
-                        child: _orb(_violet, 200 + t * 18, 0.30),
-                      ),
-                      Positioned(
-                        right: size.width * 0.18,
-                        bottom: size.height * 0.12,
-                        child: _orb(_orange, 150 + t * 16, 0.28),
-                      ),
-                      Positioned(
-                        left: size.width * 0.35,
-                        top: size.height * 0.28 + t * 10,
-                        child: _orb(_gold, 130, 0.26),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            // Center accent bloom.
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: _pulse,
-                builder: (_, __) {
-                  final t = _pulse.value;
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: Alignment(0, -0.12 + t * 0.04),
-                        radius: 0.62 + t * 0.10,
-                        colors: [
-                          _accent.withValues(alpha: 0.34 + t * 0.10),
-                          _gold.withValues(alpha: 0.18),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            // Burst fireworks.
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: _burst,
-                builder: (_, __) {
-                  return CustomPaint(
-                    painter: _BurstPainter(
-                      particles: _particles,
-                      progress: Curves.easeOutCubic.transform(_burst.value),
-                      colors: _partyColors,
-                    ),
-                  );
-                },
-              ),
-            ),
-            // Continuous colorful spark rain.
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: _rain,
-                builder: (_, __) {
-                  return CustomPaint(
-                    painter: _RainPainter(
-                      sparks: _sparks,
-                      progress: _rain.value,
-                      colors: _partyColors,
-                    ),
-                  );
-                },
-              ),
-            ),
-            FadeTransition(
-              opacity: cardFade,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.72, end: 1.0).animate(cardScale),
-                child: _buildHeroCard(size),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _orb(Color color, double size, double alpha) {
-    return IgnorePointer(
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [
-              color.withValues(alpha: alpha),
-              color.withValues(alpha: 0),
+              if (widget.winnerSide != PkBattleSide.none)
+                _paint(PkConfettiPainter(clock: _clock, tint: _tint)),
             ],
           ),
         ),
@@ -442,617 +294,473 @@ class _PkWinnerCelebrationViewState extends State<_PkWinnerCelebrationView>
     );
   }
 
-  Widget _buildHeroCard(Size size) {
-    final showWinner = widget.winnerSide == PkBattleSide.a ||
-        widget.winnerSide == PkBattleSide.b;
-    final isTie = widget.winnerSide == PkBattleSide.tie;
+  Widget _paint(CustomPainter painter) => IgnorePointer(
+    child: RepaintBoundary(
+      child: CustomPaint(painter: painter, size: Size.infinite),
+    ),
+  );
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: Container(
-        width: math.min(size.width - 56, 360),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(30),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              _gold,
-              _pink,
-              _violet,
-              _cyan,
-              _blue,
-              _orange,
-            ],
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: _pink.withValues(alpha: 0.45),
-              blurRadius: 28,
-              spreadRadius: 1,
-              offset: const Offset(-6, 8),
-            ),
-            BoxShadow(
-              color: _cyan.withValues(alpha: 0.40),
-              blurRadius: 28,
-              spreadRadius: 1,
-              offset: const Offset(6, 8),
-            ),
-            BoxShadow(
-              color: _gold.withValues(alpha: 0.35),
-              blurRadius: 40,
-              offset: const Offset(0, 14),
-            ),
-          ],
+  Widget _hero() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 250,
+          child: _hasWinner ? _winnerPortrait() : _bothPortraits(),
         ),
-        padding: const EdgeInsets.all(2.4),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(22, 22, 22, 22),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    const Color(0xFF2A1248).withValues(alpha: 0.82),
-                    const Color(0xFF121B3A).withValues(alpha: 0.78),
-                    const Color(0xFF1E0A36).withValues(alpha: 0.84),
-                  ],
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (showWinner)
-                    _winnerHeroPortrait()
-                  else if (isTie)
-                    _tieHeroMark()
-                  else
-                    _endedHeroMark(),
-                  const SizedBox(height: 10),
-                  AnimatedBuilder(
-                    animation: _shimmer,
-                    builder: (_, __) {
-                      return ShaderMask(
-                        blendMode: BlendMode.srcIn,
-                        shaderCallback: (bounds) {
-                          final slide = _shimmer.value * 2 - 0.5;
-                          return LinearGradient(
-                            begin: Alignment(-1.2 + slide, 0),
-                            end: Alignment(1.2 + slide, 0),
-                            colors: const [
-                              _gold,
-                              _orange,
-                              Colors.white,
-                              _pink,
-                              _violet,
-                              _cyan,
-                              _gold,
-                            ],
-                          ).createShader(bounds);
-                        },
-                        child: BoldText(
-                          text: widget.title,
-                          fontSize: showWinner ? 30 : 32,
-                          color: Colors.white,
-                        ),
-                      );
-                    },
-                  ),
-                  if (showWinner) ...[
-                    const SizedBox(height: 6),
-                    SemiBoldText(
-                      text: widget.winnerName,
-                      fontSize: TextStyles.k18FontSize,
-                      color: kColorWhite,
-                      maxLines: 1,
-                      align: TextAlign.center,
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  SemiBoldText(
-                    text: widget.subtitle,
-                    fontSize: TextStyles.k14FontSize,
-                    color: kColorWhite.withValues(alpha: 0.92),
-                    maxLines: 2,
-                    align: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      gradient: LinearGradient(
-                        colors: [
-                          _pink.withValues(alpha: 0.22),
-                          _violet.withValues(alpha: 0.18),
-                          _blue.withValues(alpha: 0.22),
-                        ],
-                      ),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.22),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _scoreChip(
-                          label: 'A',
-                          score: widget.scoreA,
-                          color: _pink,
-                          highlight: widget.winnerSide == PkBattleSide.a,
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: BoldText(
-                            text: 'VS',
-                            fontSize: 12,
-                            color: _gold,
-                          ),
-                        ),
-                        _scoreChip(
-                          label: 'B',
-                          score: widget.scoreB,
-                          color: _cyan,
-                          highlight: widget.winnerSide == PkBattleSide.b,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+        const SizedBox(height: 6),
+        _title(),
+        const SizedBox(height: 8),
+        if (_hasWinner) _nameRibbon(),
+        const SizedBox(height: 16),
+        _scoreLine(),
+        if (_hasWinner && widget.topSupporters.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          _supporters(),
+        ],
+      ],
     );
   }
 
-  /// Framed winner avatar with crown — the hero of the end card.
-  Widget _winnerHeroPortrait() {
-    return ScaleTransition(
-      scale: Tween<double>(begin: 0.94, end: 1.06).animate(
-        CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
-      ),
-      child: SizedBox(
-        width: 148,
-        height: 168,
-        child: Stack(
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: [
-            // Soft glow behind frame.
-            Positioned(
-              top: 28,
-              child: Container(
-                width: 120,
-                height: 120,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: _accent.withValues(alpha: 0.55),
-                      blurRadius: 36,
-                      spreadRadius: 4,
-                    ),
-                    BoxShadow(
-                      color: _gold.withValues(alpha: 0.40),
-                      blurRadius: 28,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            // Sweep ring behind framed avatar.
-            Positioned(
-              top: 22,
-              child: Container(
-                width: 128,
-                height: 128,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: SweepGradient(
-                    colors: [
-                      _gold,
-                      _orange,
-                      _pink,
-                      _violet,
-                      _cyan,
-                      _blue,
-                      _gold,
-                    ],
-                  ),
-                ),
-                padding: const EdgeInsets.all(3),
-                child: const DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Color(0xFF140A28),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 18,
-              child: FramedUserAvatar(
-                name: widget.winnerName,
-                imageUrl: widget.winnerAvatar,
-                frameUrl: widget.winnerFrameUrl.isEmpty
-                    ? null
-                    : widget.winnerFrameUrl,
-                frameSeed: widget.winnerName,
-                size: 108,
-                fontSize: TextStyles.k20FontSize,
-              ),
-            ),
-            // Crown badge.
-            Positioned(
-              top: -2,
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [_gold, _orange, _pink],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: _gold.withValues(alpha: 0.7),
-                      blurRadius: 16,
-                      spreadRadius: 1,
-                    ),
-                  ],
-                  border: Border.all(color: Colors.white, width: 1.6),
-                ),
-                child: const Icon(
-                  Icons.workspace_premium_rounded,
-                  color: Color(0xFF2A1248),
-                  size: 22,
-                ),
-              ),
-            ),
-            // WINNER chip under frame.
-            Positioned(
-              bottom: 0,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  gradient: const LinearGradient(
-                    colors: [_gold, _orange],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: _gold.withValues(alpha: 0.55),
-                      blurRadius: 12,
-                    ),
-                  ],
-                ),
-                child: const BoldText(
-                  text: 'WINNER',
-                  fontSize: 11,
-                  color: Color(0xFF2A1248),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tieHeroMark() {
-    return ScaleTransition(
-      scale: Tween<double>(begin: 0.94, end: 1.06).animate(
-        CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: const SweepGradient(
-            colors: [_gold, _pink, _cyan, _blue, _gold],
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: _gold.withValues(alpha: 0.55),
-              blurRadius: 22,
-            ),
-          ],
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: Color(0xFF140A28),
-          ),
-          child: const Icon(
-            Icons.handshake_rounded,
-            color: Colors.white,
-            size: 34,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _endedHeroMark() {
-    return ScaleTransition(
-      scale: Tween<double>(begin: 0.94, end: 1.06).animate(
-        CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: const SweepGradient(
-            colors: [
-              _gold,
-              _orange,
-              _pink,
-              _violet,
-              _cyan,
-              _blue,
-              _gold,
-            ],
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: _gold.withValues(alpha: 0.55),
-              blurRadius: 22,
-            ),
-          ],
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: Color(0xFF140A28),
-          ),
-          child: const Icon(
-            Icons.sports_esports_rounded,
-            color: Colors.white,
-            size: 34,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _scoreChip({
-    required String label,
-    required int score,
-    required Color color,
-    required bool highlight,
+  /// Rebuilds a small part of the scene on each tick with its own progress.
+  Widget _beat(
+    double from,
+    double length,
+    Widget Function(double p, Widget? child) build, {
+    Widget? child,
   }) {
+    return AnimatedBuilder(
+      animation: _clock,
+      builder: (_, c) =>
+          build(PkVictoryBeats.at(_clock.value, from, length), c),
+      child: child,
+    );
+  }
+
+  Widget _portrait(_PkHost host, Color ring, double size) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(5),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        gradient: highlight
-            ? LinearGradient(
-                colors: [
-                  color,
-                  Color.lerp(color, Colors.white, 0.25)!,
-                ],
-              )
-            : null,
-        color: highlight ? null : color.withValues(alpha: 0.38),
-        border: highlight
-            ? Border.all(color: Colors.white.withValues(alpha: 0.85), width: 1.4)
-            : Border.all(color: color.withValues(alpha: 0.55)),
-        boxShadow: highlight
-            ? [
-                BoxShadow(
-                  color: color.withValues(alpha: 0.65),
-                  blurRadius: 14,
-                ),
-              ]
-            : null,
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [const Color(0xFFFFF6CF), ring, PkArenaColors.goldDeep],
+        ),
+        boxShadow: [
+          BoxShadow(color: ring.withValues(alpha: 0.75), blurRadius: 34),
+        ],
       ),
-      child: Row(
+      child: AppUserAvatar(
+        name: host.name,
+        imageUrl: host.avatarUrl,
+        size: size - 10,
+        fontSize: size * 0.3,
+        showFrame: false,
+      ),
+    );
+  }
+
+  Widget _winnerPortrait() {
+    final host = widget.winnerSide == PkBattleSide.a
+        ? widget.hostA
+        : widget.hostB;
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        Positioned.fill(
+          child: CustomPaint(
+            painter: PkVictoryWingsPainter(clock: _clock, tint: _tint),
+          ),
+        ),
+        Positioned(
+          top: 78,
+          child: _beat(
+            PkVictoryBeats.portrait,
+            0.7,
+            (p, child) => Opacity(
+              opacity: (p * 4).clamp(0.0, 1.0).toDouble(),
+              child: Transform.scale(
+                scale: 0.2 + 0.8 * Curves.elasticOut.transform(p),
+                child: child,
+              ),
+            ),
+            child: _portrait(host, PkArenaColors.gold, 148),
+          ),
+        ),
+        Positioned(
+          top: 14,
+          child: _beat(
+            PkVictoryBeats.crown,
+            0.75,
+            (p, child) => Opacity(
+              opacity: (p * 5).clamp(0.0, 1.0).toDouble(),
+              child: Transform.translate(
+                offset: Offset(0, -210 * (1 - Curves.bounceOut.transform(p))),
+                child: Transform.rotate(angle: (1 - p) * -0.5, child: child),
+              ),
+            ),
+            child: const CustomPaint(
+              painter: PkCrownPainter(),
+              size: Size(104, 80),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _bothPortraits() {
+    Widget side(_PkHost host, Color ring, double from) => _beat(
+      PkVictoryBeats.portrait,
+      0.7,
+      (p, child) => Transform.translate(
+        offset: Offset(from * (1 - Curves.easeOutBack.transform(p)), 0),
+        child: Opacity(opacity: p, child: child),
+      ),
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          BoldText(text: label, fontSize: 11, color: kColorWhite),
-          const SizedBox(width: 6),
-          BoldText(text: '$score', fontSize: 13, color: kColorWhite),
+          _portrait(host, ring, 124),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: 140,
+            child: Text(
+              host.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                shadows: _shadow,
+              ),
+            ),
+          ),
         ],
       ),
     );
-  }
-}
-
-class _BurstParticle {
-  _BurstParticle({
-    required this.angle,
-    required this.speed,
-    required this.size,
-    required this.spin,
-    required this.colorIndex,
-    required this.kind,
-    required this.delay,
-  });
-
-  factory _BurstParticle.random(math.Random rng) {
-    return _BurstParticle(
-      angle: rng.nextDouble() * math.pi * 2,
-      speed: 0.24 + rng.nextDouble() * 0.82,
-      size: 3.2 + rng.nextDouble() * 8.5,
-      spin: (rng.nextDouble() - 0.5) * 10,
-      colorIndex: rng.nextInt(10),
-      kind: rng.nextInt(3),
-      delay: rng.nextDouble() * 0.16,
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        side(widget.hostA, PkArenaColors.sideA, -160),
+        const SizedBox(width: 14),
+        side(widget.hostB, PkArenaColors.sideB, 160),
+      ],
     );
   }
 
-  final double angle;
-  final double speed;
-  final double size;
-  final double spin;
-  final int colorIndex;
-  final int kind;
-  final double delay;
-}
+  /// Letters slam in one by one, then a shine keeps passing over them.
+  Widget _title() {
+    final letters = widget.title.split('');
+    final fontSize = letters.length > 8 ? 46.0 : 62.0;
+    return Semantics(
+      label: widget.title,
+      excludeSemantics: true,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: AnimatedBuilder(
+          animation: _clock,
+          builder: (_, __) {
+            final t = _clock.value;
+            final shine = ((t - 2.4) % 1.9) / 1.9 * 3 - 1;
+            return ShaderMask(
+              blendMode: BlendMode.modulate,
+              shaderCallback: (bounds) => LinearGradient(
+                begin: Alignment(shine * 2 - 1.5, -0.4),
+                end: Alignment(shine * 2 - 0.5, 0.4),
+                colors: const [
+                  Color(0xFFFFC93F),
+                  Colors.white,
+                  Color(0xFFFFC93F),
+                ],
+              ).createShader(bounds),
+              // Room for the slanted last letter, so the shine covers all of it.
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < letters.length; i++)
+                      _letter(
+                        letters[i],
+                        fontSize,
+                        PkVictoryBeats.at(
+                          t,
+                          PkVictoryBeats.title + i * 0.06,
+                          0.26,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
-class _BurstPainter extends CustomPainter {
-  _BurstPainter({
-    required this.particles,
-    required this.progress,
-    required this.colors,
-  });
+  Widget _letter(String letter, double fontSize, double p) {
+    return Opacity(
+      opacity: p,
+      child: Transform.scale(
+        scale: 1 + 2.4 * (1 - Curves.easeOutCubic.transform(p)),
+        child: Text(
+          letter,
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(
+            fontSize: fontSize,
+            height: 1.1,
+            fontWeight: FontWeight.w900,
+            fontStyle: FontStyle.italic,
+            shadows: const [
+              Shadow(color: Color(0xFF8A3B00), offset: Offset(0, 4)),
+              Shadow(color: Color(0x99000000), blurRadius: 14),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-  final List<_BurstParticle> particles;
-  final double progress;
-  final List<Color> colors;
+  Widget _nameRibbon() {
+    final host = widget.winnerSide == PkBattleSide.a
+        ? widget.hostA
+        : widget.hostB;
+    final red = widget.winnerSide == PkBattleSide.b;
+    return _beat(
+      PkVictoryBeats.name,
+      0.4,
+      (p, child) => Opacity(
+        opacity: p,
+        child: Transform.scale(
+          scaleX: Curves.easeOutBack.transform(p),
+          child: child,
+        ),
+      ),
+      child: ClipPath(
+        clipper: const _RibbonClipper(),
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 200, maxWidth: 330),
+          padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 9),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: red
+                  ? const [
+                      PkArenaColors.redDeep,
+                      PkArenaColors.red,
+                      PkArenaColors.redDeep,
+                    ]
+                  : const [
+                      PkArenaColors.blueDeep,
+                      PkArenaColors.blue,
+                      PkArenaColors.blueDeep,
+                    ],
+            ),
+          ),
+          child: Text(
+            host.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 21,
+              height: 1.25,
+              fontWeight: FontWeight.w800,
+              shadows: _shadow,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * 0.5, size.height * 0.40);
-    final maxRadius = size.shortestSide * 0.78;
-    final paint = Paint()..style = PaintingStyle.fill;
-
-    for (final p in particles) {
-      final local = ((progress - p.delay) / (1 - p.delay)).clamp(0.0, 1.0);
-      if (local <= 0) continue;
-
-      final travel = Curves.easeOutQuart.transform(local);
-      final fade = (1.0 - local).clamp(0.0, 1.0);
-      final radius = maxRadius * p.speed * travel;
-      final pos = Offset(
-        center.dx + math.cos(p.angle) * radius,
-        center.dy + math.sin(p.angle) * radius - travel * 42,
-      );
-
-      paint.color = colors[p.colorIndex % colors.length]
-          .withValues(alpha: 0.22 + fade * 0.78);
-
-      canvas.save();
-      canvas.translate(pos.dx, pos.dy);
-      canvas.rotate(p.spin * local * math.pi);
-
-      switch (p.kind) {
-        case 1:
-          final path = Path()
-            ..moveTo(0, -p.size)
-            ..lineTo(p.size * 0.75, 0)
-            ..lineTo(0, p.size)
-            ..lineTo(-p.size * 0.75, 0)
-            ..close();
-          canvas.drawPath(path, paint);
-        case 2:
-          paint.strokeWidth = math.max(1.3, p.size * 0.38);
-          paint.style = PaintingStyle.stroke;
-          canvas.drawLine(
-            Offset(-p.size * 0.2, -p.size * 1.5),
-            Offset(p.size * 0.2, p.size * 1.5),
-            paint,
-          );
-          paint.style = PaintingStyle.fill;
-        default:
-          canvas.drawCircle(Offset.zero, p.size * (0.75 + fade * 0.35), paint);
-      }
-      canvas.restore();
-    }
-
-    final ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..shader = SweepGradient(
-        colors: colors.take(6).toList(),
-      ).createShader(
-        Rect.fromCircle(
-          center: center,
-          radius: maxRadius * 0.22,
+  Widget _scoreLine() {
+    return _beat(PkVictoryBeats.scores, 0.9, (p, _) {
+      final count = Curves.easeOutCubic.transform(p);
+      Widget score(int value, Color color, bool won) => Text(
+        _withCommas((value * count).round()),
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          fontSize: won ? 30 : 21,
+          height: 1.2,
+          fontWeight: FontWeight.w900,
+          fontStyle: FontStyle.italic,
+          color: color,
+          shadows: _shadow,
         ),
       );
-    final ringAlpha = (1.0 - progress).clamp(0.0, 1.0);
-    if (ringAlpha > 0.05) {
-      canvas.saveLayer(
-        Rect.fromLTWH(0, 0, size.width, size.height),
-        Paint()..color = Colors.white.withValues(alpha: ringAlpha),
+      return Opacity(
+        opacity: (p * 4).clamp(0.0, 1.0).toDouble(),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            children: [
+              score(
+                widget.scoreA,
+                const Color(0xFF8FD0FF),
+                widget.winnerSide != PkBattleSide.b,
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14),
+                child: Text(
+                  'VS',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    fontStyle: FontStyle.italic,
+                    color: PkArenaColors.gold,
+                  ),
+                ),
+              ),
+              score(
+                widget.scoreB,
+                const Color(0xFFFF8FA6),
+                widget.winnerSide != PkBattleSide.a,
+              ),
+            ],
+          ),
+        ),
       );
-      canvas.drawCircle(
-        center,
-        maxRadius * 0.22 * Curves.easeOut.transform(progress.clamp(0.0, 1.0)),
-        ringPaint,
-      );
-      canvas.restore();
-    }
+    });
   }
 
-  @override
-  bool shouldRepaint(covariant _BurstPainter oldDelegate) {
-    return oldDelegate.progress != progress;
-  }
-}
-
-class _RainSpark {
-  _RainSpark({
-    required this.x,
-    required this.phase,
-    required this.speed,
-    required this.size,
-    required this.colorIndex,
-  });
-
-  factory _RainSpark.random(math.Random rng) {
-    return _RainSpark(
-      x: rng.nextDouble(),
-      phase: rng.nextDouble(),
-      speed: 0.55 + rng.nextDouble() * 0.9,
-      size: 2.0 + rng.nextDouble() * 4.5,
-      colorIndex: rng.nextInt(10),
+  /// Thanks the fans who carried the winner.
+  Widget _supporters() {
+    const medals = [PkArenaColors.gold, Color(0xFFD9E2F2), Color(0xFFE59A62)];
+    final fans = widget.topSupporters;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _beat(
+          PkVictoryBeats.supporters,
+          0.3,
+          (p, child) => Opacity(opacity: p, child: child),
+          child: const Text(
+            'Top supporters',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              shadows: _shadow,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < fans.length; i++)
+              _beat(
+                PkVictoryBeats.supporters + 0.1 + i * 0.14,
+                0.4,
+                (p, child) => Opacity(
+                  opacity: p,
+                  child: Transform.translate(
+                    offset: Offset(
+                      0,
+                      50 * (1 - Curves.easeOutBack.transform(p)),
+                    ),
+                    child: child,
+                  ),
+                ),
+                child: SizedBox(
+                  width: 92,
+                  child: Column(
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.bottomCenter,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: medals[i],
+                            ),
+                            child: AppUserAvatar(
+                              name: fans[i].displayName,
+                              imageUrl: fans[i].avatarUrl,
+                              size: 50,
+                              showFrame: false,
+                            ),
+                          ),
+                          Positioned(
+                            bottom: -7,
+                            child: Container(
+                              width: 21,
+                              height: 21,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: medals[i],
+                                border: Border.all(
+                                  color: const Color(0xFF1A0B22),
+                                  width: 2,
+                                ),
+                              ),
+                              child: Text(
+                                '${i + 1}',
+                                textScaler: TextScaler.noScaling,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  height: 1,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF2A1400),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 11),
+                      Text(
+                        fans[i].displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          shadows: _shadow,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
-  final double x;
-  final double phase;
-  final double speed;
-  final double size;
-  final int colorIndex;
+  static String _withCommas(int value) => value.toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]},',
+  );
 }
 
-class _RainPainter extends CustomPainter {
-  _RainPainter({
-    required this.sparks,
-    required this.progress,
-    required this.colors,
-  });
-
-  final List<_RainSpark> sparks;
-  final double progress;
-  final List<Color> colors;
+/// A ribbon with a notch cut into each end.
+class _RibbonClipper extends CustomClipper<Path> {
+  const _RibbonClipper();
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..style = PaintingStyle.fill;
-    for (final s in sparks) {
-      final t = (progress * s.speed + s.phase) % 1.0;
-      final y = -20 + t * (size.height + 40);
-      final x = s.x * size.width + math.sin(t * math.pi * 4) * 10;
-      final fade = t < 0.12
-          ? t / 0.12
-          : t > 0.85
-              ? (1 - t) / 0.15
-              : 1.0;
-      paint.color =
-          colors[s.colorIndex % colors.length].withValues(alpha: 0.55 * fade);
-      canvas.drawCircle(Offset(x, y), s.size, paint);
-    }
+  Path getClip(Size size) {
+    const notch = 14.0;
+    return Path()
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width - notch, size.height / 2)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..lineTo(notch, size.height / 2)
+      ..close();
   }
 
   @override
-  bool shouldRepaint(covariant _RainPainter oldDelegate) {
-    return oldDelegate.progress != progress;
-  }
+  bool shouldReclip(_RibbonClipper old) => false;
 }
