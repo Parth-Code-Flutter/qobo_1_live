@@ -41,7 +41,7 @@ Future<void> _pumpApp(WidgetTester tester, Size size) async {
 }
 
 void main() {
-  for (final (duration, lead) in [(60, 30), (120, 40)]) {
+  for (final (duration, lead) in [(60, 30), (120, 30), (300, 30)]) {
     testWidgets('a $duration s battle shows victory once, $lead s early', (
       tester,
     ) async {

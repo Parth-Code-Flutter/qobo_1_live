@@ -61,6 +61,9 @@ class PkV1Controller extends GetxController {
   String selfAvatar = '';
   String selfRoomId = '';
 
+  /// Host of the room on screen; tells which side a viewer is watching.
+  String roomHostId = '';
+
   // ---- reactive state -----------------------------------------------------
   final stage = PkArenaStage.selecting.obs;
   final isLoading = false.obs;
@@ -150,6 +153,18 @@ class PkV1Controller extends GetxController {
   /// Battle opened through `GET /api/pk/active`. The v1 session and gift
   /// endpoints do not know it, so refresh and gifts use the older APIs.
   bool _viaActiveApi = false;
+  int _activeApiMisses = 0;
+  bool _finalSyncDone = false;
+  bool _hostLookupDone = false;
+
+  /// Points shown for own gifts before the server's score includes them.
+  int _pendingA = 0;
+  int _pendingB = 0;
+
+  /// This room's own viewers, kept beside the lists the server sends.
+  List<PkAudienceMember> _roomAudience = const [];
+
+  static const _requestTimeout = Duration(seconds: 8);
 
   /// Longest time seen on the clock; stands in for a missing duration.
   int _longestRemaining = 0;
@@ -201,6 +216,9 @@ class PkV1Controller extends GetxController {
       _startAtSelection();
       return;
     }
+    // Created from inside a live room: these are that room's arguments, and a
+    // viewer has no use for the list of hosts to invite.
+    if (args.containsKey('roomData')) return;
     selfRoomId = (args['roomId'] ?? args['room_id'] ?? '').toString().trim();
     if ((args['selfName'] ?? '').toString().trim().isNotEmpty) {
       selfName = args['selfName'].toString().trim();
@@ -231,7 +249,13 @@ class PkV1Controller extends GetxController {
     required String roomId,
     String? name,
     String? avatar,
+    String hostId = '',
   }) {
+    // The first room can open before the profile has loaded, and the account
+    // can change while this shared controller lives on.
+    final signedIn = _session.userId.trim();
+    if (signedIn.isNotEmpty) selfUserId = signedIn;
+    roomHostId = hostId.trim();
     selfRoomId = roomId.trim();
     if ((name ?? '').trim().isNotEmpty) selfName = name!.trim();
     if ((avatar ?? '').trim().isNotEmpty) selfAvatar = avatar!.trim();
@@ -247,10 +271,7 @@ class PkV1Controller extends GetxController {
     _exitAfterResultTimer = null;
     PkWinnerCelebrationOverlay.dismiss();
     _resultHandled = false;
-    final pkId = session.value?.pkId;
-    if (pkId != null && pkId.isNotEmpty) {
-      _socket?.leavePkChannel(pkId);
-    }
+    _socket?.leavePkChannel();
     session.value = null;
     result.value = null;
     outgoingInvitation.value = null;
@@ -283,6 +304,12 @@ class PkV1Controller extends GetxController {
     recentGiftsA.clear();
     recentGiftsB.clear();
     _viaActiveApi = false;
+    _activeApiMisses = 0;
+    _finalSyncDone = false;
+    _hostLookupDone = false;
+    _pendingA = 0;
+    _pendingB = 0;
+    _roomAudience = const [];
     _longestRemaining = 0;
     _startingTicks = 0;
     _clockHasRun = false;
@@ -926,16 +953,25 @@ class PkV1Controller extends GetxController {
   /// Audiences never get the invite or accept events, so the live room finds
   /// the battle through the API and opens it here. Only a running battle is
   /// shown; an ended one returns false so no old result pops up on join.
-  Future<bool> watchRoomBattle(String pkId) async {
+  ///
+  /// [activeBody] is the `GET /api/pk/active` reply that named the battle. It
+  /// opens the battle when the server does not give this viewer the session.
+  Future<bool> watchRoomBattle(
+    String pkId, {
+    Map<String, dynamic>? activeBody,
+  }) async {
     final id = pkId.trim();
     if (id.isEmpty) return false;
     final current = session.value?.pkId ?? '';
     if (current == id && embeddedInLiveRoom.value) return true;
     if (_celebratedPkIds.contains(id)) return false;
-    final body = await _repo.getSession(pkId: id);
-    if (!PkV1Repo.isSuccess(body)) return false;
-    final pkSession = PkSession.fromJson(PkV1Repo.dataOf(body));
-    if (pkSession.pkId.isEmpty) return false;
+    final (found, refused) = await _lookUpSession(id);
+    if (isClosed || _celebratedPkIds.contains(id)) return false;
+    if (session.value?.pkId == id && embeddedInLiveRoom.value) return true;
+    // No reply at all is a slow network: the next lookup tries again.
+    if (found == null && !refused) return false;
+    final pkSession = found ?? _sessionFromActive(activeBody);
+    if (pkSession == null || _alreadyOver(pkSession)) return false;
     switch (pkSession.status) {
       case PkSessionStatus.ended:
       case PkSessionStatus.cancelled:
@@ -950,13 +986,37 @@ class PkV1Controller extends GetxController {
         break;
     }
     LoggerUtils.logInfo('PkV1: viewer joined running PK ${pkSession.pkId}');
-    _applySession(pkSession);
+    _applySession(pkSession, viaActiveApi: found == null);
     return true;
+  }
+
+  PkSession? _sessionFromActive(Map<String, dynamic>? body) {
+    if (body == null) return null;
+    final s = PkSession.fromJson(
+      legacyBattleAsSession(
+        body: body,
+        selfRoomId: selfRoomId,
+        selfName: selfName,
+        selfAvatar: selfAvatar,
+      ),
+    );
+    return s.pkId.isEmpty ? null : s;
+  }
+
+  /// A battle whose time is up but that the server has not closed yet. Opened,
+  /// it would sit at 00:00 with no winner.
+  bool _alreadyOver(PkSession s) {
+    final endsAt = s.endsAt;
+    if (!_isRunning(s.status) || s.remainingSec > 0 || endsAt == null) {
+      return false;
+    }
+    return !endsAt.isAfter(s.serverTime ?? DateTime.now().toUtc());
   }
 
   Future<void> refreshSession(String pkId) async {
     final id = pkId.trim();
-    if (id.isEmpty || !_refreshing.add(id)) return;
+    if (id.isEmpty || _celebratedPkIds.contains(id)) return;
+    if (!_refreshing.add(id)) return;
     try {
       final onScreen = session.value?.pkId == id;
       if (onScreen && _viaActiveApi) {
@@ -967,7 +1027,7 @@ class PkV1Controller extends GetxController {
       // the next tick.
       for (var attempt = 0; attempt < (onScreen ? 1 : 3); attempt++) {
         if (attempt > 0) await Future<void>.delayed(const Duration(seconds: 1));
-        final fresh = await _fetchSession(id);
+        final (fresh, refused) = await _lookUpSession(id);
         if (isClosed) return;
         // The battle was closed or replaced while the request was running.
         if (onScreen && session.value?.pkId != id) return;
@@ -975,25 +1035,49 @@ class PkV1Controller extends GetxController {
           _applySession(fresh);
           return;
         }
+        if (refused) break;
       }
       // A failed refresh used to freeze the battle as finished with no winner.
       // The clock on screen keeps running and still reveals the winner.
       if (onScreen) return;
+      if (await _openFromActiveApi(id)) return;
       await _loadResult(id);
     } finally {
       _refreshing.remove(id);
     }
   }
 
-  Future<PkSession?> _fetchSession(String pkId) async {
+  /// The session, and whether the server answered but would not give it.
+  Future<(PkSession?, bool refused)> _lookUpSession(String pkId) async {
     try {
-      final body = await _repo.getSession(pkId: pkId);
-      if (!PkV1Repo.isSuccess(body)) return null;
+      final body = await _repo
+          .getSession(pkId: pkId)
+          .timeout(_requestTimeout, onTimeout: () => null);
+      if (body == null) return (null, false);
+      if (!PkV1Repo.isSuccess(body)) return (null, true);
       final fresh = PkSession.fromJson(PkV1Repo.dataOf(body));
-      return fresh.pkId.isEmpty ? null : fresh;
+      return fresh.pkId.isEmpty ? (null, true) : (fresh, false);
     } catch (e) {
       LoggerUtils.logWarning('PkV1: getSession failed — $e');
-      return null;
+      return (null, false);
+    }
+  }
+
+  /// Opens [pkId] from the room's active battle when the session API has none.
+  Future<bool> _openFromActiveApi(String pkId) async {
+    if (selfRoomId.isEmpty) return false;
+    try {
+      final body = await _legacyPkRepo
+          .getActivePk(roomId: selfRoomId, isShowLoader: false)
+          .timeout(_requestTimeout, onTimeout: () => null);
+      if (isClosed || activeBattleIdFromRoomPk(body) != pkId) return false;
+      final s = _sessionFromActive(body);
+      if (s == null || _alreadyOver(s)) return false;
+      _applySession(s, viaActiveApi: true);
+      return true;
+    } catch (e) {
+      LoggerUtils.logWarning('PkV1: active PK lookup failed — $e');
+      return false;
     }
   }
 
@@ -1001,12 +1085,19 @@ class PkV1Controller extends GetxController {
     final current = session.value;
     if (current == null || selfRoomId.isEmpty) return;
     try {
-      final body = await _legacyPkRepo.getActivePk(
-        roomId: selfRoomId,
-        isShowLoader: false,
-      );
+      final body = await _legacyPkRepo
+          .getActivePk(roomId: selfRoomId, isShowLoader: false)
+          .timeout(_requestTimeout, onTimeout: () => null);
       if (isClosed || session.value?.pkId != pkId || body == null) return;
-      if (activeBattleIdFromRoomPk(body) != pkId) return;
+      if (activeBattleIdFromRoomPk(body) != pkId) {
+        // The server closed the battle and its end message was missed. Two in
+        // a row, so one odd reply does not end a running fight.
+        if (PkV1Repo.isSuccess(body) && ++_activeApiMisses >= 2) {
+          await _loadResult(pkId);
+        }
+        return;
+      }
+      _activeApiMisses = 0;
       _applySession(
         PkSession.fromJson(
           legacyBattleAsSession(
@@ -1044,14 +1135,14 @@ class PkV1Controller extends GetxController {
     }
     _viaActiveApi = viaActiveApi;
 
-    session.value = s;
-    // Scores only grow, so an older reply never pulls the bar back.
-    scoreA.value = sameBattle
-        ? math.max(scoreA.value, s.sideA.score)
-        : s.sideA.score;
-    scoreB.value = sameBattle
-        ? math.max(scoreB.value, s.sideB.score)
-        : s.sideB.score;
+    session.value = sameBattle ? _keepKnownHosts(s, previous!) : s;
+    if (sameBattle) {
+      _raiseScore(PkBattleSide.a, s.sideA.score);
+      _raiseScore(PkBattleSide.b, s.sideB.score);
+    } else {
+      scoreA.value = s.sideA.score;
+      scoreB.value = s.sideB.score;
+    }
     final coinsA = s.sideA.earnings > 0 ? s.sideA.earnings : s.sideA.diamonds;
     final coinsB = s.sideB.earnings > 0 ? s.sideB.earnings : s.sideB.diamonds;
     if (!sameBattle || coinsA > 0) sideADiamonds.value = coinsA;
@@ -1060,7 +1151,13 @@ class PkV1Controller extends GetxController {
     outgoingInvitation.value = null;
     _applyAudiencesFromSession(s, keepWhenEmpty: sameBattle);
 
-    if (!sameBattle) _socket?.joinPkChannel(s.pkId);
+    if (!sameBattle) {
+      _socket?.joinPkChannel(s.pkId);
+      // The score messages go to the room, which a live viewer may not have
+      // joined: live streams join their own live channel instead.
+      if (selfRoomId.isNotEmpty) _socket?.joinPkChannel(selfRoomId);
+    }
+    unawaited(_fillMissingHosts());
 
     if (s.status == PkSessionStatus.ended ||
         s.status == PkSessionStatus.cancelled ||
@@ -1104,6 +1201,97 @@ class PkV1Controller extends GetxController {
       return;
     }
     _recomputeRemaining(tick: false);
+  }
+
+  /// Replies from the older API can leave out hosts we already looked up.
+  PkSession _keepKnownHosts(PkSession fresh, PkSession known) {
+    PkSideInfo merge(PkSideInfo a, PkSideInfo b) =>
+        a.hostId.isNotEmpty || b.hostId.isEmpty || a.roomId != b.roomId
+        ? a
+        : _withHost(a, b.hostId, b.displayName, b.avatarUrl);
+    return fresh.withSides(
+      merge(fresh.sideA, known.sideA),
+      merge(fresh.sideB, known.sideB),
+    );
+  }
+
+  PkSideInfo _withHost(PkSideInfo s, String id, String name, String avatar) =>
+      PkSideInfo(
+        hostId: id,
+        displayName: s.displayName.isEmpty || s.displayName == 'Host'
+            ? name
+            : s.displayName,
+        avatarUrl: s.avatarUrl.isEmpty ? avatar : s.avatarUrl,
+        roomId: s.roomId,
+        score: s.score,
+        followerCount: s.followerCount,
+        diamonds: s.diamonds,
+        earnings: s.earnings,
+        frameUrl: s.frameUrl,
+        audience: s.audience,
+        topContributors: s.topContributors,
+      );
+
+  /// Without a host id that host's camera cannot play and cannot be gifted, so
+  /// find who is live in that room.
+  Future<void> _fillMissingHosts() async {
+    final s = session.value;
+    if (s == null || _hostLookupDone || s.pkId.startsWith('ui_preview_')) {
+      return;
+    }
+    if (s.sideA.hostId.isNotEmpty && s.sideB.hostId.isNotEmpty) return;
+    _hostLookupDone = true;
+    var hosts = const <PkEligibleHost>[];
+    try {
+      hosts = await _hostsFromActiveRooms('').timeout(_requestTimeout);
+      final streams = await _roomRepo
+          .listLiveStreaming(limit: 50)
+          .timeout(_requestTimeout, onTimeout: () => null);
+      final data = streams?['data'];
+      final items = data is Map ? data['items'] : data;
+      if (items is List) {
+        hosts = [
+          ...hosts,
+          for (final item in items.whereType<Map>())
+            _hostFromRoomLikeMap(
+              item.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+        ];
+      }
+    } catch (e) {
+      LoggerUtils.logWarning('PkV1: host lookup failed — $e');
+    }
+    final now = session.value;
+    if (isClosed || now == null || now.pkId != s.pkId) return;
+    PkSideInfo fill(PkSideInfo side) {
+      if (side.hostId.isNotEmpty) return side;
+      if (side.roomId == selfRoomId && roomHostId.isNotEmpty) {
+        return _withHost(side, roomHostId, selfName, selfAvatar);
+      }
+      final host = hosts.firstWhereOrNull(
+        (h) => h.roomId == side.roomId && h.userId.isNotEmpty,
+      );
+      return host == null
+          ? side
+          : _withHost(side, host.userId, host.displayName, host.avatarUrl);
+    }
+
+    session.value = now.withSides(fill(now.sideA), fill(now.sideB));
+  }
+
+  /// Applies a score from the server. Scores only grow, so an older reply never
+  /// pulls the bar back; points shown early for own gifts are settled here.
+  void _raiseScore(PkBattleSide side, int fromServer) {
+    final isA = side == PkBattleSide.a;
+    final shown = isA ? scoreA : scoreB;
+    final confirmed = shown.value - (isA ? _pendingA : _pendingB);
+    if (fromServer <= confirmed) return;
+    if (isA) {
+      _pendingA = 0;
+    } else {
+      _pendingB = 0;
+    }
+    shown.value = fromServer;
   }
 
   bool _isRunning(PkSessionStatus status) =>
@@ -1158,25 +1346,20 @@ class PkV1Controller extends GetxController {
             ZegoLiveIdUtils.sanitizeUserId(b);
   }
 
-  bool _isPkHostUserId(String userId, PkSession? s) {
-    final id = userId.trim();
-    if (id.isEmpty) return false;
-    if (_idsMatch(id, selfUserId)) return true;
-    if (s == null) return false;
-    return _idsMatch(id, s.sideA.hostId) || _idsMatch(id, s.sideB.hostId);
-  }
-
-  /// One of the two fighting hosts (unlike [_isPkHostUserId], not "me").
+  /// One of the two fighting hosts. A viewer is never one, so they see
+  /// themselves among the fans.
   bool _isPkSideHost(String userId, PkSession? s) =>
-      s != null &&
-      (_idsMatch(userId, s.sideA.hostId) || _idsMatch(userId, s.sideB.hostId));
+      _idsMatch(userId, roomHostId) ||
+      (s != null &&
+          (_idsMatch(userId, s.sideA.hostId) ||
+              _idsMatch(userId, s.sideB.hostId)));
 
   List<PkAudienceMember> _filterAudienceMembers(
     List<PkAudienceMember> members,
   ) {
     final s = session.value;
     return members
-        .where((m) => m.userId.isNotEmpty && !_isPkHostUserId(m.userId, s))
+        .where((m) => m.userId.isNotEmpty && !_isPkSideHost(m.userId, s))
         .toList();
   }
 
@@ -1192,6 +1375,17 @@ class PkV1Controller extends GetxController {
     assign(sideBAudience, s.sideB.audience);
     assign(sideATopContributors, s.sideA.topContributors);
     assign(sideBTopContributors, s.sideB.topContributors);
+    _mergeRoomAudience();
+  }
+
+  /// Adds this room's viewers to their side without repeating anyone.
+  void _mergeRoomAudience() {
+    if (session.value == null || _roomAudience.isEmpty) return;
+    final list = isSelfSideA ? sideAAudience : sideBAudience;
+    final missing = _filterAudienceMembers(_roomAudience)
+        .where((m) => !list.any((known) => _idsMatch(known.userId, m.userId)))
+        .toList();
+    if (missing.isNotEmpty) list.addAll(missing);
   }
 
   /// Push the current live room's audience onto the local host's PK side.
@@ -1199,15 +1393,17 @@ class PkV1Controller extends GetxController {
   /// Opponent-room audience must come from the PK session / socket payload —
   /// this room only knows its own viewers.
   void syncLocalRoomAudience(List<PkAudienceMember> members) {
-    final s = session.value;
-    if (s == null) return;
-    final cleaned = _filterAudienceMembers(members);
-    if (_idsMatch(s.sideA.hostId, selfUserId) || s.sideA.roomId == selfRoomId) {
-      sideAAudience.assignAll(cleaned);
-    } else if (_idsMatch(s.sideB.hostId, selfUserId) ||
-        s.sideB.roomId == selfRoomId) {
-      sideBAudience.assignAll(cleaned);
+    if (session.value == null) return;
+    final list = isSelfSideA ? sideAAudience : sideBAudience;
+    // Drop people who left this room; keep anyone only the server knows about.
+    final left = _roomAudience
+        .where((old) => !members.any((m) => _idsMatch(m.userId, old.userId)))
+        .toList();
+    _roomAudience = members;
+    if (left.isNotEmpty) {
+      list.removeWhere((m) => left.any((l) => _idsMatch(l.userId, m.userId)));
     }
+    _mergeRoomAudience();
   }
 
   List<PkAudienceMember> audienceForSide(PkBattleSide side) {
@@ -1294,6 +1490,17 @@ class PkV1Controller extends GetxController {
     }
     if (tick && stage.value == PkArenaStage.starting) _promoteWhenStarted();
 
+    // Latest scores just before the reveal, so every phone names one winner.
+    final pkId = session.value?.pkId ?? '';
+    if (tick &&
+        stage.value == PkArenaStage.battling &&
+        !_finalSyncDone &&
+        remainingSeconds.value <= winnerRevealLeadSec + 3 &&
+        !pkId.startsWith('ui_preview_')) {
+      _finalSyncDone = true;
+      unawaited(refreshSession(pkId));
+    }
+
     // Only a running battle ends by clock. In the starting stage the clock can
     // be the 5 s countdown, and the resync above moves it on.
     if (pkBattleClockShouldFinish(
@@ -1349,7 +1556,11 @@ class PkV1Controller extends GetxController {
     if (_resultHandled) return;
     var outcome = _localResultFromScores(pkId);
     if (pkId.isNotEmpty && !pkId.startsWith('ui_preview_')) {
-      final server = await _fetchResult(pkId);
+      // The winner is due now; a slow reply must not hold it back.
+      final server = await _fetchResult(
+        pkId,
+        timeout: const Duration(seconds: 1),
+      );
       if (isClosed || _resultHandled || session.value?.pkId != pkId) return;
       if (server != null) outcome = _withLiveScores(server, early: true);
     }
@@ -1357,11 +1568,14 @@ class PkV1Controller extends GetxController {
   }
 
   /// The server's result, or null when it is late, failed or empty.
-  Future<PkResult?> _fetchResult(String pkId) async {
+  Future<PkResult?> _fetchResult(
+    String pkId, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
     try {
       final body = await _repo
           .getResult(pkId: pkId)
-          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+          .timeout(timeout, onTimeout: () => null);
       final data = PkV1Repo.dataOf(body);
       if (!PkV1Repo.isSuccess(body) || !_serverResultDeclaresOutcome(data)) {
         return null;
@@ -1383,8 +1597,17 @@ class PkV1Controller extends GetxController {
     final s = session.value;
     var side = r.winnerSide;
     if (side == PkBattleSide.none) {
-      if (_idsMatch(r.winnerId, s?.sideA.hostId ?? '')) side = PkBattleSide.a;
-      if (_idsMatch(r.winnerId, s?.sideB.hostId ?? '')) side = PkBattleSide.b;
+      // The older API names the winning room, the newer one the host.
+      for (final (info, own) in [
+        (s?.sideA, PkBattleSide.a),
+        (s?.sideB, PkBattleSide.b),
+      ]) {
+        if (info == null) continue;
+        if (_idsMatch(r.winnerId, info.hostId) ||
+            _idsMatch(r.winnerId, info.roomId)) {
+          side = own;
+        }
+      }
     }
     final decided = side == PkBattleSide.a || side == PkBattleSide.b;
     if (early || !decided) side = _leadingSide(a, b);
@@ -1467,6 +1690,8 @@ class PkV1Controller extends GetxController {
     if (_idsMatch(s.sideA.hostId, selfUserId)) return true;
     if (_idsMatch(s.sideB.hostId, selfUserId)) return false;
     // A viewer is on the side of the room they are watching from.
+    if (_idsMatch(s.sideA.hostId, roomHostId)) return true;
+    if (_idsMatch(s.sideB.hostId, roomHostId)) return false;
     final room = selfRoomId.trim();
     if (room.isNotEmpty && s.sideB.roomId.trim() == room) return false;
     return true;
@@ -1476,7 +1701,9 @@ class PkV1Controller extends GetxController {
     final s = session.value;
     if (s == null) return false;
     return _idsMatch(s.sideA.hostId, selfUserId) ||
-        _idsMatch(s.sideB.hostId, selfUserId);
+        _idsMatch(s.sideB.hostId, selfUserId) ||
+        // The older API can leave the host ids out.
+        _idsMatch(roomHostId, selfUserId);
   }
 
   // ========================================================================
@@ -1567,6 +1794,9 @@ class PkV1Controller extends GetxController {
       return false;
     }
 
+    // The winner came up while this was sending: taken, but nothing to animate.
+    if (_resultHandled || session.value?.pkId != s.pkId) return true;
+
     final data = PkV1Repo.dataOf(body);
     // Not selfName: in a viewer's room that holds the host's name.
     final myName = _session.displayName.trim();
@@ -1587,14 +1817,17 @@ class PkV1Controller extends GetxController {
       ),
       source: PkGiftSource.ownSend,
     );
+    var replyHasScore = false;
     // Server lists already include this gift, so they go on after the local
     // bump. The PK_SCORE_UPDATE broadcast confirms for everyone.
     if (viaRoomGift) {
+      replyHasScore = data['pkBattle'] is Map || data['pk_battle'] is Map;
       applyEconomyGiftPkBattle(data);
     } else {
       final res = PkGiftSendResult.fromJson(data);
-      scoreA.value = math.max(scoreA.value, res.scoreA);
-      scoreB.value = math.max(scoreB.value, res.scoreB);
+      replyHasScore = (side == PkBattleSide.b ? res.scoreB : res.scoreA) > 0;
+      _raiseScore(PkBattleSide.a, res.scoreA);
+      _raiseScore(PkBattleSide.b, res.scoreB);
       if (res.hostADiamonds > 0) sideADiamonds.value = res.hostADiamonds;
       if (res.hostBDiamonds > 0) sideBDiamonds.value = res.hostBDiamonds;
       if (res.topContributorsA.isNotEmpty) {
@@ -1604,6 +1837,18 @@ class PkV1Controller extends GetxController {
       if (res.topContributorsB.isNotEmpty) {
         sideBTopContributors
             .assignAll(_filterAudienceMembers(res.topContributorsB));
+      }
+    }
+    // No score in the reply: move the bar now, the server's next score replaces
+    // these points.
+    if (!replyHasScore) {
+      final points = math.max(0, gift.pkPointValue) * count;
+      if (side == PkBattleSide.b) {
+        _pendingB += points;
+        scoreB.value += points;
+      } else {
+        _pendingA += points;
+        scoreA.value += points;
       }
     }
     unawaited(refreshSession(s.pkId));
@@ -1808,12 +2053,17 @@ class PkV1Controller extends GetxController {
       _exitBattleUi();
       return;
     }
-    final body = await _repo.leave(pkId: s.pkId, reason: reason);
+    final body = _viaActiveApi
+        ? await _legacyPkRepo.endPkBattle(
+            battleId: s.pkId,
+            roomId: selfRoomId,
+          )
+        : await _repo.leave(pkId: s.pkId, reason: reason);
     if (PkV1Repo.isSuccess(body)) {
       final data = PkV1Repo.dataOf(body);
       if (data.isNotEmpty && !_resultHandled) {
         // Server may return a forfeit/result — celebrate then restore room.
-        var r = PkResult.fromJson(data);
+        var r = _resultFrom(data);
         if (r.winnerSide == PkBattleSide.none && r.winnerId.isEmpty) {
           // Leaving gives the win to the other host.
           r = PkResult(
@@ -1828,6 +2078,7 @@ class PkV1Controller extends GetxController {
         }
         _applyResult(_withLiveScores(r));
       } else {
+        _celebratedPkIds.add(s.pkId);
         _exitBattleUi();
       }
     } else {
@@ -1977,8 +2228,89 @@ class PkV1Controller extends GetxController {
   // Socket event handling
   // ========================================================================
 
+  /// The battle an event is about. A bare `id` is not read: on a gift event
+  /// that is the gift's id.
+  String _eventPkId(Map<dynamic, dynamic> data) {
+    for (final key in const ['pkId', 'pk_id', 'battleId', 'battle_id']) {
+      final text = data[key]?.toString().trim() ?? '';
+      if (text.isNotEmpty && text != 'null') return text;
+    }
+    for (final key in const ['session', 'battle', 'pk', 'data']) {
+      final nested = data[key];
+      if (nested is Map) {
+        final id = _eventPkId(nested);
+        if (id.isNotEmpty) return id;
+      }
+    }
+    return '';
+  }
+
+  /// `pk_score_update` and `pk_completed`, which the server sends to everyone
+  /// in both rooms. They name rooms where the PK screen uses sides.
+  void onRoomPkEvent(String type, Map<String, dynamic> data) {
+    final id = _eventPkId(data);
+    if (id.isEmpty || _celebratedPkIds.contains(id) || _resultHandled) return;
+    final s = session.value;
+    if (s == null) {
+      // A viewer who missed the start: the score message opens the battle.
+      if (type != 'pk_completed') unawaited(refreshSession(id));
+      return;
+    }
+    if (s.pkId != id) return;
+    if (type == 'pk_completed') {
+      _applyResult(_withLiveScores(_resultFrom(data)));
+      return;
+    }
+    final mapped = _roomScores(data);
+    final gift = data['lastGift'] ?? data['last_gift'];
+    if (gift is Map) {
+      final room = (gift['receiver_room_id'] ?? gift['receiverRoomId'] ?? '')
+          .toString();
+      mapped['lastGift'] = {
+        ...gift.map((k, v) => MapEntry(k.toString(), v)),
+        if (gift['targetSide'] == null && gift['target_side'] == null)
+          'targetSide': pkSideToApi(_sideOfRoom(room)),
+      };
+    }
+    mapped['remainingSeconds'] = data['remainingSeconds'];
+    _handleScoreUpdate(mapped);
+  }
+
+  PkBattleSide _sideOfRoom(String roomId) {
+    final s = session.value;
+    if (s == null || roomId.trim().isEmpty) return PkBattleSide.none;
+    if (_idsMatch(roomId, s.sideA.roomId)) return PkBattleSide.a;
+    if (_idsMatch(roomId, s.sideB.roomId)) return PkBattleSide.b;
+    return PkBattleSide.none;
+  }
+
+  /// `room1Score` / `room2Score` as `scoreA` / `scoreB`. Empty when the rooms
+  /// cannot be told apart; the regular refresh then brings the scores.
+  Map<String, dynamic> _roomScores(Map<String, dynamic> data) {
+    dynamic of(int n, String key) =>
+        data['room$n$key'] ??
+        data['room${n}_${key == 'Id' ? 'id' : 'score'}'];
+    var first = _sideOfRoom((of(1, 'Id') ?? '').toString());
+    final second = _sideOfRoom((of(2, 'Id') ?? '').toString());
+    if (first == PkBattleSide.none) {
+      if (second == PkBattleSide.none) return {};
+      first = second == PkBattleSide.a ? PkBattleSide.b : PkBattleSide.a;
+    }
+    final firstIsA = first == PkBattleSide.a;
+    return {
+      'scoreA': of(firstIsA ? 1 : 2, 'Score'),
+      'scoreB': of(firstIsA ? 2 : 1, 'Score'),
+    }..removeWhere((_, value) => value == null);
+  }
+
+  PkResult _resultFrom(Map<String, dynamic> data) => PkResult.fromJson({
+    ..._roomScores(data),
+    ...data,
+    'pkId': _eventPkId(data),
+  });
+
   void _onSocketEvent(String event, Map<String, dynamic> data) {
-    final pkId = (data['pkId'] ?? data['pk_id'] ?? '').toString().trim();
+    final pkId = _eventPkId(data);
     final currentPk = session.value?.pkId;
     // Ignore events for a different PK session (except invitation ones which
     // have no pkId yet).
@@ -2021,12 +2353,14 @@ class PkV1Controller extends GetxController {
         }
         break;
       case 'PK_INVITATION_REJECTED':
+        // Only the host who sent the invite, not everyone in the room.
+        if (outgoingInvitation.value == null) break;
         _toast('Host declined the PK');
         outgoingInvitation.value = null;
         if (stage.value == PkArenaStage.waiting) _startAtSelection();
         break;
       case 'PK_INVITATION_TIMEOUT':
-        _toast('PK invitation timed out');
+        if (outgoingInvitation.value != null) _toast('PK invitation timed out');
         outgoingInvitation.value = null;
         incomingInvitation.value = null;
         if (stage.value == PkArenaStage.waiting) _startAtSelection();
@@ -2069,6 +2403,8 @@ class PkV1Controller extends GetxController {
         _applyResult(session.value == null ? r : _withLiveScores(r));
         break;
       case 'PK_CANCELLED':
+        // Nothing on screen: a late message for a battle that already closed.
+        if (session.value == null && outgoingInvitation.value == null) break;
         _toast('PK was cancelled');
         outgoingInvitation.value = null;
         if (stage.value == PkArenaStage.battling ||
@@ -2238,8 +2574,8 @@ class PkV1Controller extends GetxController {
   void _handleScoreUpdate(Map<String, dynamic> data) {
     // The scores the winner was picked from stay on screen.
     if (_resultHandled) return;
-    void raiseA(dynamic v) => scoreA.value = math.max(scoreA.value, _toInt(v));
-    void raiseB(dynamic v) => scoreB.value = math.max(scoreB.value, _toInt(v));
+    void raiseA(dynamic v) => _raiseScore(PkBattleSide.a, _toInt(v));
+    void raiseB(dynamic v) => _raiseScore(PkBattleSide.b, _toInt(v));
     final sideA = data['sideA'] ?? data['side_a'];
     final sideB = data['sideB'] ?? data['side_b'];
 
@@ -2300,7 +2636,9 @@ class PkV1Controller extends GetxController {
     final rem = data['remainingSec'] ??
         data['remaining_sec'] ??
         data['remainingSeconds'];
-    if (rem != null) {
+    // With an end time the clock is already exact; a late message would make it
+    // jump, and could reveal the winner early.
+    if (rem != null && session.value?.endsAt == null && _toInt(rem) > 0) {
       remainingSeconds.value = _toInt(rem);
     }
     final state = (data['state'] ?? data['status'] ?? '').toString().trim();

@@ -46,6 +46,12 @@ void main() {
       await tester.pump();
       expect(find.textContaining('Leading'), findsNothing);
 
+      // The last seconds before the winner count down to that moment.
+      pk.remainingSeconds.value = pk.winnerRevealLeadSec + 7;
+      await tester.pump();
+      expect(find.text('Winner in 7'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
       pk.clearEmbeddedBattle();
       await tester.pumpWidget(const SizedBox());
     });

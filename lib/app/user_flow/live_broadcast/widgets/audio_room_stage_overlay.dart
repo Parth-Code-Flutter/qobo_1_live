@@ -63,6 +63,7 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
     onGift: controller.isHost.value
         ? null
         : (side) => controller.openGiftsSheet(pkGiftSide: side),
+    onMoreFans: _openFloorAudienceListSheet,
   );
 
   @override
@@ -3925,14 +3926,15 @@ class _FloorAudienceBadge extends GetView<LiveBroadcastController> {
     });
   }
 
-  void _openFloorAudienceListSheet() {
-    Get.bottomSheet(
-      const _FloorAudienceListSheet(),
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      barrierColor: Colors.black.withValues(alpha: 0.55),
-    );
-  }
+}
+
+void _openFloorAudienceListSheet() {
+  Get.bottomSheet(
+    const _FloorAudienceListSheet(),
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+  );
 }
 
 /// Full floor-audience list opened from the AppBar people badge.

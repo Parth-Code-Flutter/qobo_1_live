@@ -125,7 +125,8 @@ class UserRealtimeSocketService extends GetxController {
   /// [portalMonitorEvents] `room_seat_lock_updated`.
   final _seatLockListeners =
       <void Function(String event, Map<String, dynamic> data)>{};
-  String? _joinedPkId;
+  /// PK channels to rejoin after a reconnect: the battle and its video bridge.
+  final Set<String> _joinedPkIds = {};
 
   /// All PK Battle v1 socket event names (server → client).
   ///
@@ -548,7 +549,7 @@ class UserRealtimeSocketService extends GetxController {
     final id = pkId.trim();
     if (id.isEmpty) return;
     await ensureConnected();
-    _joinedPkId = id;
+    _joinedPkIds.add(id);
     final socket = _socket;
     if (socket == null || !socket.connected) return;
     socket.emit('join_live_room', id);
@@ -557,15 +558,18 @@ class UserRealtimeSocketService extends GetxController {
   }
 
   Future<void> leavePkChannel([String? pkId]) async {
-    final id = (pkId ?? _joinedPkId)?.trim() ?? '';
+    final ids = pkId == null ? _joinedPkIds.toList() : [pkId.trim()];
     final socket = _socket;
-    if (id.isNotEmpty && socket != null && socket.connected) {
+    for (final id in ids) {
+      _joinedPkIds.remove(id);
+      // Never drop the room the user is still sitting in.
+      if (id.isEmpty || id == _joinedRoomId || id == _joinedLiveStreamId) {
+        continue;
+      }
+      if (socket == null || !socket.connected) continue;
       socket.emit('leave_live_room', id);
       socket.emit('leave_room', id);
       LoggerUtils.logInfo('RealtimeSocket: left PK channel $id');
-    }
-    if (pkId == null || pkId.trim() == _joinedPkId) {
-      _joinedPkId = null;
     }
   }
 
@@ -641,8 +645,7 @@ class UserRealtimeSocketService extends GetxController {
       socket.emit('join_room', id);
       socket.emit('joinRoom', id);
     }
-    final pkId = _joinedPkId?.trim();
-    if (pkId != null && pkId.isNotEmpty) {
+    for (final pkId in _joinedPkIds) {
       socket.emit('join_live_room', pkId);
       socket.emit('join_room', pkId);
     }

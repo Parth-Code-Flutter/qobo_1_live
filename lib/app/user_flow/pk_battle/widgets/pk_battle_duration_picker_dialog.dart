@@ -187,6 +187,7 @@ class _PkBattleDurationPickerDialogState
                 ),
                 const SizedBox(width: 12),
                 Expanded(
+                  flex: 2,
                   child: appButton(
                     onPressed: _confirm,
                     buttonText: 'Send Challenge',

@@ -19,7 +19,8 @@ class PkWinnerCelebrationOverlay {
 
   static const displayDuration = Duration(seconds: 7);
 
-  static BuildContext? _dialogContext;
+  static Route<dynamic>? _route;
+  static int _generation = 0;
   static Timer? _dismissTimer;
   static bool _showing = false;
 
@@ -32,6 +33,7 @@ class PkWinnerCelebrationOverlay {
     required VoidCallback onFinished,
   }) {
     dismiss();
+    final generation = _generation;
     _showing = true;
 
     final winnerSide = _effectiveWinnerSide(result);
@@ -42,15 +44,8 @@ class PkWinnerCelebrationOverlay {
         : 'VICTORY';
 
     void finish() {
-      _dismissTimer?.cancel();
-      _dismissTimer = null;
-      if (_dialogContext != null &&
-          _dialogContext!.mounted &&
-          Navigator.of(_dialogContext!).canPop()) {
-        Navigator.of(_dialogContext!).pop();
-      }
-      _dialogContext = null;
-      _showing = false;
+      if (generation != _generation) return;
+      dismiss();
       onFinished();
     }
 
@@ -74,7 +69,13 @@ class PkWinnerCelebrationOverlay {
       useSafeArea: false,
       Builder(
         builder: (dialogContext) {
-          _dialogContext = dialogContext;
+          final route = ModalRoute.of(dialogContext);
+          if (generation == _generation) {
+            _route = route;
+          } else {
+            // Dismissed before its first frame.
+            WidgetsBinding.instance.addPostFrameCallback((_) => _close(route));
+          }
           return _PkWinnerCelebrationView(
             title: title,
             hostA: _hostInfo(session?.sideA, 'Side A'),
@@ -109,13 +110,18 @@ class PkWinnerCelebrationOverlay {
   static void dismiss() {
     _dismissTimer?.cancel();
     _dismissTimer = null;
-    if (_dialogContext != null &&
-        _dialogContext!.mounted &&
-        Navigator.of(_dialogContext!).canPop()) {
-      Navigator.of(_dialogContext!).pop();
-    }
-    _dialogContext = null;
+    _generation++;
+    final route = _route;
+    _route = null;
     _showing = false;
+    _close(route);
+  }
+
+  /// Removes the winner screen itself. A plain pop closes whatever is on top,
+  /// which could be a sheet, or the live room when the winner was already gone.
+  static void _close(Route<dynamic>? route) {
+    if (route == null || !route.isActive) return;
+    route.navigator?.removeRoute(route);
   }
 
   /// The side that takes the show; used to pick whose supporters to thank.

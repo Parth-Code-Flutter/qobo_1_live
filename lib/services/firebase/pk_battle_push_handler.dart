@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:push_notification_service/push_notification_service.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_battle_controller.dart';
+import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
@@ -117,6 +118,17 @@ class PkBattlePushHandler {
           Get.isRegistered<LiveBroadcastController>()) {
         unawaited(Get.find<LiveBroadcastController>().loadAudioRoomSeats());
       }
+      return;
+    }
+
+    // Score and end messages for the room on screen. They used to be dropped
+    // here, so viewers saw no score, no gifts and no ending.
+    if (_isInActiveLiveRoom() &&
+        (type == 'pk_score_update' ||
+            type == PushNotificationTypes.pkCompleted)) {
+      final pk = PkV1Coordinator.ensureController();
+      _bindLiveRoom(pk);
+      pk.onRoomPkEvent(type, data);
       return;
     }
 
@@ -246,6 +258,8 @@ class PkBattlePushHandler {
       if (type == PushNotificationTypes.pkStarted ||
           type == PushNotificationTypes.pkAccepted) {
         await _ensureEmbeddedPkV1(data);
+      } else if (type == PushNotificationTypes.pkCompleted) {
+        PkV1Coordinator.ensureController().onRoomPkEvent(type, data);
       }
       _dismissLegacyPkArenaIfOpen();
       return;
@@ -382,16 +396,8 @@ class PkBattlePushHandler {
   /// Hand host PK lifecycle to the in-room V1 controller (no route push).
   Future<void> _ensureEmbeddedPkV1(Map<String, dynamic> data) async {
     if (!Get.isRegistered<LiveBroadcastController>()) return;
-    final live = Get.find<LiveBroadcastController>();
-    final roomApiId = live.audioRoomApiId.trim().isNotEmpty
-        ? live.audioRoomApiId.trim()
-        : live.roomId.value.trim();
     final pk = PkV1Coordinator.ensureController();
-    pk.bindLiveRoomContext(
-      roomId: roomApiId,
-      name: live.hostName.value,
-      avatar: live.hostAvatarUrl.value,
-    );
+    _bindLiveRoom(pk);
 
     final pkId = _text(data['pkId']) ??
         _text(data['pk_id']) ??
@@ -399,11 +405,18 @@ class PkBattlePushHandler {
         _text(data['battleId']) ??
         pk.session.value?.pkId;
     if (pkId == null || pkId.isEmpty) {
-      // Still mark embedded so live UI can show PK chrome if session arrives.
-      pk.embeddedInLiveRoom.value = true;
+      // No id in the message: ask the server which battle this room is in.
+      await Get.find<LiveBroadcastController>().openRunningPk();
       return;
     }
     await pk.refreshSession(pkId);
+  }
+
+  /// Tells the PK controller which room is on screen, between battles only.
+  void _bindLiveRoom(PkV1Controller pk) {
+    if (pk.session.value != null) return;
+    if (!Get.isRegistered<LiveBroadcastController>()) return;
+    Get.find<LiveBroadcastController>().bindPkRoom(pk);
   }
 
   void _dismissLegacyPkArenaIfOpen() {

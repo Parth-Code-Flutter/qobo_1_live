@@ -247,7 +247,7 @@ void main() {
       pk.applySessionForTest(_session(body));
       expect(pk.remainingSeconds.value, inInclusiveRange(98, 100));
       expect(pk.battleDurationSec, 120);
-      expect(pk.winnerRevealLeadSec, 40);
+      expect(pk.winnerRevealLeadSec, 30);
       await stop(tester);
     });
   });

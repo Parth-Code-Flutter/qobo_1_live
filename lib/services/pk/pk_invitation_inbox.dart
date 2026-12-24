@@ -204,17 +204,38 @@ Map<String, dynamic> legacyBattleAsSession({
   final selfIsRoom2 = mine.isNotEmpty && mine == room2;
 
   Map<String, dynamic> side({
+    required int number,
     required String roomId,
     required int score,
     required bool isSelf,
   }) {
+    final raw = battle['room$number'];
+    final room = raw is Map ? _stringKeyed(raw) : const <String, dynamic>{};
+    final rawHost = room['host'];
+    final host = rawHost is Map
+        ? _stringKeyed(rawHost)
+        : const <String, dynamic>{};
+    String pick(List<String> values, [String fallback = '']) => values
+        .map((v) => v.trim())
+        .firstWhere((v) => v.isNotEmpty, orElse: () => fallback);
     return {
+      'hostId': pick([
+        _text(battle, ['room${number}HostId', 'room${number}_host_id']),
+        _text(room, const ['host_id', 'hostId', 'userId', 'user_id']),
+        _text(host, const ['id', 'userId', 'user_id']),
+      ]),
       'roomId': roomId,
       'score': score,
-      'displayName': isSelf
-          ? (selfName.trim().isEmpty ? 'Host' : selfName.trim())
-          : (opponentName.trim().isEmpty ? 'Host' : opponentName.trim()),
-      'avatarUrl': isSelf ? selfAvatar : opponentAvatar,
+      'displayName': pick([
+        isSelf ? selfName : opponentName,
+        _text(room, const ['host_name', 'hostName']),
+        _text(host, const ['name', 'displayName']),
+      ], 'Host'),
+      'avatarUrl': pick([
+        isSelf ? selfAvatar : opponentAvatar,
+        _text(room, const ['avatar', 'avatarUrl', 'host_avatar']),
+        _text(host, const ['displayPicture', 'avatar', 'avatarUrl']),
+      ]),
     };
   }
 
@@ -231,12 +252,16 @@ Map<String, dynamic> legacyBattleAsSession({
       'remainingSec',
       'remaining_seconds',
     ]),
+    'startsAt': battle['startedAt'] ?? battle['startsAt'],
+    'endsAt': battle['endsAt'] ?? battle['ends_at'],
     'sideA': side(
+      number: selfIsRoom2 ? 2 : 1,
       roomId: selfIsRoom2 ? room2 : room1,
       score: selfIsRoom2 ? score2 : score1,
       isSelf: true,
     ),
     'sideB': side(
+      number: selfIsRoom2 ? 1 : 2,
       roomId: selfIsRoom2 ? room1 : room2,
       score: selfIsRoom2 ? score1 : score2,
       isSelf: false,

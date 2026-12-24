@@ -88,7 +88,7 @@ class LiveRoomPkSidePanel extends StatelessWidget {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: TweenAnimationBuilder<double>(
-                            tween: Tween<double>(end: share.clamp(0.3, 0.7)),
+                            tween: Tween<double>(end: share.clamp(0.2, 0.8)),
                             duration: const Duration(milliseconds: 600),
                             curve: Curves.easeOutCubic,
                             builder: (context, split, _) => Row(

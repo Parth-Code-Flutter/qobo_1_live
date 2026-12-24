@@ -174,6 +174,8 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                               _ClockTab(
                                 text: finished
                                     ? 'END'
+                                    : finalRush
+                                    ? 'Winner in $secondsToReveal'
                                     : controller.formattedTime,
                                 finalRush: finalRush,
                                 motion: _motion,
@@ -442,39 +444,27 @@ class _HostPill extends StatelessWidget {
           ),
           const SizedBox(width: 5),
           Expanded(
-            // Shrinks instead of overflowing when the phone uses large text.
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 92),
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                            height: 1.3,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 3),
-                      const CustomPaint(
-                        size: Size(14, 11),
-                        painter: PkCrownPainter(),
-                      ),
-                    ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Same size on both sides, so a long name is cut, not shrunk.
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textScaler: TextScaler.noScaling,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11.5,
+                    height: 1.3,
                   ),
-                  Row(
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const AppCoinIcon(size: 11),
@@ -492,8 +482,8 @@ class _HostPill extends StatelessWidget {
                       ],
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
@@ -652,7 +642,11 @@ class _ClockTab extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.schedule_rounded, color: Colors.white, size: 15),
+            Icon(
+              finalRush ? Icons.emoji_events_rounded : Icons.schedule_rounded,
+              color: finalRush ? PkArenaColors.gold : Colors.white,
+              size: 15,
+            ),
             const SizedBox(width: 5),
             Text(
               text,
@@ -1112,7 +1106,7 @@ class _GiftRow extends StatelessWidget {
   _GiftRow.gift({super.key, required PkGiftEvent gift, required this.isA})
     : name = gift.senderName.isEmpty ? 'Viewer' : gift.senderName,
       avatarUrl = gift.senderAvatar,
-      detail = 'Send ${gift.giftName.isEmpty ? 'Gift' : gift.giftName}',
+      detail = gift.giftName.isEmpty ? 'Gift' : gift.giftName,
       icon = gift.iconUrl.isEmpty ? '🎁' : gift.iconUrl,
       trailing = 'x${math.max(1, gift.quantity)}';
 
@@ -1163,17 +1157,13 @@ class _GiftRow extends StatelessWidget {
             ),
             const SizedBox(width: 5),
             Expanded(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _line(name, FontWeight.w700),
-                    _line(detail, FontWeight.w400),
-                  ],
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _line(name, FontWeight.w700),
+                  _line(detail, FontWeight.w400),
+                ],
               ),
             ),
             if (icon != null) ...[
@@ -1200,18 +1190,16 @@ class _GiftRow extends StatelessWidget {
     );
   }
 
-  static Widget _line(String text, FontWeight weight) => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 82),
-    child: Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: Colors.white,
-        fontWeight: weight,
-        fontSize: 10.5,
-        height: 1.25,
-      ),
+  static Widget _line(String text, FontWeight weight) => Text(
+    text,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    textScaler: TextScaler.noScaling,
+    style: TextStyle(
+      color: Colors.white,
+      fontWeight: weight,
+      fontSize: 10,
+      height: 1.25,
     ),
   );
 }

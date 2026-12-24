@@ -85,6 +85,8 @@ PkSessionStatus pkStatusFromRaw(dynamic raw) {
     case 'LIVE':
       return PkSessionStatus.live;
     case 'ENDED':
+    case 'COMPLETED':
+    case 'FINISHED':
       return PkSessionStatus.ended;
     case 'CANCELLED':
     case 'CANCELED':
@@ -458,6 +460,20 @@ class PkSession {
   final PkBattleSide currentUserSide;
   final PkSideInfo sideA;
   final PkSideInfo sideB;
+
+  PkSession withSides(PkSideInfo a, PkSideInfo b) => PkSession(
+    pkId: pkId,
+    status: status,
+    mode: mode,
+    durationSec: durationSec,
+    remainingSec: remainingSec,
+    startsAt: startsAt,
+    endsAt: endsAt,
+    serverTime: serverTime,
+    currentUserSide: currentUserSide,
+    sideA: a,
+    sideB: b,
+  );
 
   /// Same battle with a corrected clock.
   PkSession withClock({DateTime? endsAt, int? durationSec}) => PkSession(

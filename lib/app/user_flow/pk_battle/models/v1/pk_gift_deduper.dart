@@ -78,7 +78,7 @@ class PkGiftDeduper {
 }
 
 /// Whether the PK gift endpoint refused because it does not know this battle,
-/// so the gift should go through the normal room gift API instead.
+/// this gift, or does not take gifts from a viewer, so the gift should go through the normal room gift API instead.
 ///
 /// A missing reply returns false: that gift may have been taken, and sending it
 /// again would charge the viewer twice.
@@ -87,7 +87,12 @@ bool pkGiftNeedsRoomSend(Map<String, dynamic>? body) {
     return false;
   }
   final message = (body['message'] ?? '').toString().toLowerCase();
-  if (message.contains('cannot post')) return true;
+  if (message.contains('cannot post') ||
+      message.contains('participant') ||
+      message.contains('gift not found') ||
+      message.contains('invalid gift')) {
+    return true;
+  }
   final aboutBattle =
       message.contains('pk') ||
       message.contains('battle') ||

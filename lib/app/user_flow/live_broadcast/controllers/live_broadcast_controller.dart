@@ -244,11 +244,10 @@ class LiveBroadcastController extends GetxController {
   final Set<String> _promptedJoinRequestIds = <String>{};
   VoidCallback? _viewerCountListener;
   Worker? _pkActiveWorker;
+  Worker? _pkAudienceWorker;
   Timer? _viewerPkPollTimer;
   var _viewerPkPollInFlight = false;
-  var _viewerOpenedPk = false;
   final PkRepo _viewerPkRepo = PkRepo();
-  final Map<String, int> _viewerPkMisses = <String, int>{};
   var _exitReported = false;
   var _portalCloseStarted = false;
   var _portalLockAll = false;
@@ -335,6 +334,12 @@ class LiveBroadcastController extends GetxController {
         unawaited(leavePkBridgeRoom());
       }
     });
+    // Live viewers joining or leaving did not reach the PK audience strip.
+    _pkAudienceWorker = everAll([
+      liveViewers,
+      floorAudience,
+      audioRoomSeats,
+    ], (_) => _syncPkLocalAudience());
     _startViewerPkWatch();
     // Host + audience both read the host session total for the AppBar pill.
     _startSessionEarningsPolling();
@@ -674,9 +679,8 @@ class LiveBroadcastController extends GetxController {
     final seen = <String>{};
 
     final excludeIds = <String>{
-      receiverId.value.trim(),
-      _currentUserId(),
-      pk.selfUserId,
+      _resolvedHostId(),
+      if (isHost.value) _currentUserId(),
       if (pkSession != null) pkSession.sideA.hostId,
       if (pkSession != null) pkSession.sideB.hostId,
     }.where((id) => id.isNotEmpty).toList();
@@ -7959,9 +7963,9 @@ class LiveBroadcastController extends GetxController {
   /// Only the two hosts get the invite, accept and RTC bridge events, so a
   /// viewer's room never switched to the PK split and kept showing just its
   /// own host. Viewers now look up the room's running PK every few seconds
-  /// and open it, which mounts both host panes and plays both cameras.
+  /// and open it, which mounts both host panes and plays both cameras. This
+  /// runs in live streams, video rooms and audio rooms.
   void _startViewerPkWatch() {
-    if (!(isLiveStreamingSession || isVideoRoom)) return;
     _viewerPkPollTimer?.cancel();
     _viewerPkPollTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -7982,32 +7986,47 @@ class LiveBroadcastController extends GetxController {
     return ids;
   }
 
+  /// Points the shared PK controller at this room.
+  void bindPkRoom(PkV1Controller pk, {String? room}) {
+    final ids = _viewerPkRoomIds;
+    if (ids.isEmpty) return;
+    pk.bindLiveRoomContext(
+      roomId: room ?? ids.first,
+      name: hostName.value,
+      avatar: hostAvatarUrl.value,
+      hostId: _resolvedHostId(),
+    );
+  }
+
+  /// Opens the battle this room is in now, if there is one.
+  Future<void> openRunningPk() => _pollViewerPk();
+
+  /// A host needs this only after coming back to a room whose PK still runs.
+  /// While inviting or accepting, the invite flow opens the battle itself.
+  bool get _mayLookUpPk {
+    if (isClosed || isInRoomPkActive) return false;
+    if (!isHost.value) return true;
+    final pk = PkV1Coordinator.ensureController();
+    return pk.session.value == null && pk.stage.value == PkArenaStage.selecting;
+  }
+
   Future<void> _pollViewerPk() async {
-    if (isClosed || isHost.value || _viewerPkPollInFlight) return;
-    if (isInRoomPkActive) return;
+    if (_viewerPkPollInFlight || !_mayLookUpPk) return;
     _viewerPkPollInFlight = true;
     try {
+      // Created up front so PK events reach this viewer without the lookup.
+      final pk = PkV1Coordinator.ensureController();
+      if (pk.session.value == null) bindPkRoom(pk);
       for (final room in _viewerPkRoomIds) {
-        final body = await _viewerPkRepo.getActivePk(roomId: room);
-        if (isClosed || isHost.value || isInRoomPkActive) return;
+        final body = await _viewerPkRepo
+            .getActivePk(roomId: room)
+            .timeout(const Duration(seconds: 8), onTimeout: () => null);
+        if (!_mayLookUpPk) return;
         final battleId = activeBattleIdFromRoomPk(body);
         if (battleId.isEmpty) continue;
-        // One failed request used to hide the battle from this viewer for good.
-        if ((_viewerPkMisses[battleId] ?? 0) >= 24) return;
-        final pk = PkV1Coordinator.ensureController();
-        pk.bindLiveRoomContext(
-          roomId: room,
-          name: hostName.value,
-          avatar: hostAvatarUrl.value,
-        );
-        final opened = await pk.watchRoomBattle(battleId);
-        if (opened) {
-          _viewerOpenedPk = true;
-        } else {
-          // Not started yet, over, or a failed request: try again next tick,
-          // for up to two minutes.
-          _viewerPkMisses.update(battleId, (n) => n + 1, ifAbsent: () => 1);
-        }
+        bindPkRoom(pk, room: room);
+        // Not started yet or a failed request: the next tick tries again.
+        await pk.watchRoomBattle(battleId, activeBody: body);
         return;
       }
     } catch (e) {
@@ -8017,15 +8036,16 @@ class LiveBroadcastController extends GetxController {
     }
   }
 
-  /// A viewer leaving mid-PK must not carry that battle into the next room.
+  /// Leaving mid-PK must not carry that battle into the next room.
   void _closeViewerPk() {
     _viewerPkPollTimer?.cancel();
     _viewerPkPollTimer = null;
-    if (!_viewerOpenedPk || isHost.value) return;
-    _viewerOpenedPk = false;
     if (!Get.isRegistered<PkV1Controller>()) return;
     try {
-      Get.find<PkV1Controller>().clearEmbeddedBattle();
+      final pk = Get.find<PkV1Controller>();
+      if (pk.session.value != null || pk.embeddedInLiveRoom.value) {
+        pk.clearEmbeddedBattle();
+      }
     } catch (_) {}
   }
 
@@ -8623,6 +8643,7 @@ class LiveBroadcastController extends GetxController {
     _luckySession?.dispose();
     _pkActiveWorker?.dispose();
     _pkActiveWorker = null;
+    _pkAudienceWorker?.dispose();
     _closeViewerPk();
     LuckyDemoCelebration.dismiss();
     LuckyGiftTrail.dismiss();

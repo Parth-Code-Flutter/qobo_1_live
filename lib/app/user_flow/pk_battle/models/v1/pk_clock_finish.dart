@@ -1,13 +1,11 @@
 /// How many seconds before the PK clock reaches 00:00 the winner is revealed
 /// (gifts and chat lock and the result shows).
 ///
-/// 1-minute battle → 30 s early, 2-minute → 40 s, then 10 s more for each
-/// extra minute, up to 60 s. Never more than half the battle, so a short
-/// battle still gets a fair fight. Unknown durations reveal at 00:00.
+/// Always 30 s early, whatever the length. Never more than half the battle, so
+/// a short battle still gets a fair fight. Unknown durations reveal at 00:00.
 int pkWinnerRevealLeadSec(int durationSec) {
   if (durationSec <= 0) return 0;
-  final minutes = (durationSec / 60).ceil();
-  final lead = (20 + minutes * 10).clamp(30, 60);
+  const lead = 30;
   return lead > durationSec ~/ 2 ? durationSec ~/ 2 : lead;
 }
 
