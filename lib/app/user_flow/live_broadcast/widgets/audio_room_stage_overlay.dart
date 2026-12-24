@@ -30,6 +30,7 @@ import '../controllers/live_broadcast_controller.dart';
 import '../models/audio_room_models.dart';
 import '../utils/audio_room_seat_layout.dart';
 import 'in_room_pk_stage_overlay.dart';
+import 'pk_audience_sheet.dart';
 import 'room_options_sheet.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 
@@ -63,7 +64,7 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
     onGift: controller.isHost.value
         ? null
         : (side) => controller.openGiftsSheet(pkGiftSide: side),
-    onMoreFans: _openFloorAudienceListSheet,
+    onMoreFans: () => PkAudienceSheet.open(Get.find<PkV1Controller>()),
   );
 
   @override

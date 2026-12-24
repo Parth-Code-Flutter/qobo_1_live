@@ -302,6 +302,11 @@ class PkGiftPickerSheet extends StatefulWidget {
   final PkSideInfo sideB;
   final PkBattleSide initialSide;
 
+  static int _open = 0;
+
+  /// One at a time, so a double tap does not stack two.
+  static bool get isOpen => _open > 0;
+
   @override
   State<PkGiftPickerSheet> createState() => _PkGiftPickerSheetState();
 }
@@ -319,6 +324,7 @@ class _PkGiftPickerSheetState extends State<PkGiftPickerSheet> {
   @override
   void initState() {
     super.initState();
+    PkGiftPickerSheet._open++;
     unawaited(widget.controller.ensureGiftCatalog());
     // The winner is about to show: do not leave this sheet over it.
     _lockWorker = ever(widget.controller.interactionsLocked, (locked) {
@@ -328,6 +334,7 @@ class _PkGiftPickerSheetState extends State<PkGiftPickerSheet> {
 
   @override
   void dispose() {
+    PkGiftPickerSheet._open--;
     _lockWorker?.dispose();
     super.dispose();
   }
@@ -898,6 +905,17 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
   var _playError = 0;
   Worker? _streamWorker;
   Worker? _playWorker;
+  Timer? _retryTimer;
+
+  /// The room no longer reconnects for a camera that fails during PK.
+  void _retrySoon() {
+    if (_playError == 0 || (_retryTimer?.isActive ?? false)) return;
+    _retryTimer = Timer(const Duration(seconds: 3), () {
+      final viewId = _viewId;
+      if (!mounted || _playing || viewId == null) return;
+      unawaited(_attach(viewId));
+    });
+  }
 
   @override
   void initState() {
@@ -924,6 +942,7 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
             _playError = playError;
           });
         }
+        if (!playing) _retrySoon();
       });
     }
     unawaited(_open());
@@ -996,6 +1015,7 @@ class _PkExpressHostVideoState extends State<PkExpressHostVideo> {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     _streamWorker?.dispose();
     _playWorker?.dispose();
     final viewId = _viewId;

@@ -68,8 +68,10 @@ void main() {
       expect(find.text('Ananya'), findsOneWidget);
       expect(find.text('900'), findsOneWidget);
 
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pump(const Duration(seconds: 1));
+      // Stays until the battle clock would have run out.
+      await tester.pump(const Duration(seconds: 25));
+      expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+      await tester.pump(const Duration(seconds: 2));
       expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
       expect(pk.embeddedInLiveRoom.value, isFalse);
 
@@ -126,7 +128,8 @@ void main() {
           find.text('Top supporters'),
           side == PkBattleSide.tie ? findsNothing : findsOneWidget,
         );
-        await tester.pump(const Duration(seconds: 1));
+        expect(finished, isFalse);
+        await tester.pump(PkWinnerCelebrationOverlay.minHold);
         await tester.pump(const Duration(seconds: 1));
         expect(finished, isTrue);
         await tester.pumpWidget(const SizedBox());

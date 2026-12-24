@@ -5,7 +5,6 @@ import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/pk_arena_effe
 
 /// Moments of the victory show, in seconds from the reveal.
 abstract final class PkVictoryBeats {
-  static const total = 7.0;
   static const clash = 0.35;
   static const takeover = 0.45;
   static const portrait = 0.6;
@@ -16,7 +15,6 @@ abstract final class PkVictoryBeats {
   static const name = 2.0;
   static const scores = 2.2;
   static const supporters = 2.8;
-  static const fadeOut = 6.6;
 
   /// 0..1 progress of a beat that starts at [from] and lasts [length].
   static double at(double t, double from, double length) =>
@@ -360,9 +358,13 @@ class PkFireworksPainter extends CustomPainter {
     (5.6, 0.5, 0.1, 1.0),
   ];
 
+  /// First launch to last spark; then the display starts over.
+  static const _round = 5.6 + 1.25 - 1.5;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final t = clock.value;
+    final now = clock.value;
+    final t = now < 1.5 ? now : 1.5 + (now - 1.5) % _round;
     final paint = Paint()..strokeCap = StrokeCap.round;
     for (var s = 0; s < _shells.length; s++) {
       final (start, x, y, scale) = _shells[s];
@@ -448,8 +450,10 @@ class PkConfettiPainter extends CustomPainter {
     final paint = Paint();
     const drag = 2.1;
     for (final p in _papers) {
-      final age = t - p.start;
+      var age = t - p.start;
       if (age <= 0) continue;
+      // Thrown up again once it has fallen below the screen.
+      age %= (p.vy + p.fall) / (drag * p.fall) + 0.6;
       final slow = (1 - math.exp(-drag * age)) / drag;
       final dx = p.vx * slow * size.width;
       final x =

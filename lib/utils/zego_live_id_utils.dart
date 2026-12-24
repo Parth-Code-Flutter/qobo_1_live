@@ -30,6 +30,15 @@ abstract final class ZegoLiveIdUtils {
     return id;
   }
 
+  /// The backend id for a Zego user id. Zego ids lose the dashes of the UUID,
+  /// and the API does not find a user without them.
+  static String toApiUserId(String raw) {
+    final id = raw.trim();
+    if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(id)) return id;
+    return '${id.substring(0, 8)}-${id.substring(8, 12)}-'
+        '${id.substring(12, 16)}-${id.substring(16, 20)}-${id.substring(20)}';
+  }
+
   /// Canonical Zego `liveID` for host publish **and** audience join.
   ///
   /// Per backend `LIVE_STREAMING_MOBILE_API_DOCUMENTATION.md`:

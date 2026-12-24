@@ -1373,6 +1373,9 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
       //   ),
       // ),
       suffix: _sendButton(),
+      // The keyboard's own send key did nothing.
+      textInputAction: TextInputAction.send,
+      onSubmitted: (_) => controller.sendMessage(),
     );
   }
 
@@ -2449,7 +2452,7 @@ class _StableZegoExpressLiveStreamingState
             unawaited(_controller.reapplyLiveBeauty());
             unawaited(_controller.playHostEntryWhenLive());
           } else if (errorCode != 0) {
-            _fail('Publishing failed ($errorCode).');
+            _fail('Publishing failed ($errorCode).', roomLost: false);
             _scheduleExpressReconnect();
           } else {
             setState(() => _status = 'Starting broadcast...');
@@ -2472,7 +2475,11 @@ class _StableZegoExpressLiveStreamingState
             });
             _controller.onExpressLiveRoomLogined();
           } else if (errorCode != 0) {
-            _fail('Playback failed ($errorCode).');
+            // During PK the panes own this stream and play it again themselves.
+            // Reconnecting here restarted Zego: chat, gifts and both cameras
+            // stopped for the rest of the battle.
+            if (_controller.isInRoomPkActive) return;
+            _fail('Playback failed ($errorCode).', roomLost: false);
             _scheduleExpressReconnect();
           } else {
             setState(() => _status = 'Waiting for host video...');
@@ -2519,7 +2526,7 @@ class _StableZegoExpressLiveStreamingState
         };
 
     express.ZegoExpressEngine.onIMRecvBroadcastMessage = (roomID, messageList) {
-      if (roomID != widget.liveId) return;
+      if (roomID.trim() != widget.liveId.trim()) return;
       _controller.receiveExpressLiveMessages(messageList);
     };
 
@@ -2584,9 +2591,15 @@ class _StableZegoExpressLiveStreamingState
     } catch (_) {}
   }
 
-  void _fail(String message) {
+  /// [roomLost] is false when only a camera stream failed: the room, and so the
+  /// chat, still works.
+  void _fail(String message, {bool roomLost = true}) {
     _starting = false;
-    _controller.onExpressLiveRoomDisconnected(message);
+    if (roomLost) {
+      _controller.onExpressLiveRoomDisconnected(message);
+    } else {
+      _controller.setConnectionIssue(message);
+    }
     if (!mounted) return;
     setState(() => _status = message);
   }

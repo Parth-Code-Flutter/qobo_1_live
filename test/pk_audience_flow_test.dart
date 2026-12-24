@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/pk_audience_sheet.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebration_overlay.dart';
@@ -9,6 +10,7 @@ import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/repo/pk/pk_v1_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
+import 'package:qobo_one_live/services/user_photo_lookup.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -278,7 +280,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
     expect(pk.result.value!.winnerSide, PkBattleSide.b);
-    await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 11));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('my room'), findsOneWidget);
     expect(PkLiveRoomBridge.isActive.value, isFalse);
@@ -301,7 +303,11 @@ void main() {
     expect(shownAt, 30);
     expect(pk.result.value!.winnerSide, PkBattleSide.a);
 
-    await tester.pump(const Duration(seconds: 8));
+    // Stays for the rest of the battle clock, not a few seconds.
+    await tester.pump(const Duration(seconds: 27));
+    expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+    expect(find.text('VICTORY'), findsNothing, reason: 'letters are separate');
+    await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('my room'), findsOneWidget);
     expect(pk.session.value, isNull);
@@ -320,6 +326,121 @@ void main() {
     await leave(tester);
   });
 
+  for (final how in ['close button', 'back to room', 'back key']) {
+    testWidgets('the winner can be closed early with the $how', (tester) async {
+      await enterRoom(tester);
+      rooms.active = _active('early $how', remaining: 31, s1: 9);
+      await pk.watchRoomBattle('early $how', activeBody: rooms.active);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+      if (how == 'close button') {
+        await tester.tap(find.byIcon(Icons.close_rounded));
+      } else if (how == 'back to room') {
+        await tester.tap(find.textContaining('Back to room'));
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
+      expect(find.text('my room'), findsOneWidget);
+      expect(PkLiveRoomBridge.isActive.value, isFalse);
+      expect(pk.interactionsLocked.value, isFalse);
+      await leave(tester);
+    });
+  }
+
+  testWidgets('viewers get their photos, once each, also when late', (
+    tester,
+  ) async {
+    const amit = '11197e1d-be4b-4dc1-a796-0795616e41e6';
+    final asked = <String>[];
+    UserPhotoLookup.instance = UserPhotoLookup(
+      fetch: (id) async {
+        asked.add(id);
+        return {
+          'data': {'name': 'Amit', 'displayPicture': 'https://x.test/amit.png'},
+        };
+      },
+    );
+    addTearDown(() => UserPhotoLookup.instance = UserPhotoLookup());
+    await enterRoom(tester);
+    rooms.active = _active('photos');
+    await pk.watchRoomBattle('photos', activeBody: rooms.active);
+    // Zego: no dashes, no photo. The API row is the same person.
+    pk.syncLocalRoomAudience([
+      PkAudienceMember(
+        userId: amit.replaceAll('-', ''),
+        displayName: 'Viewer',
+        avatarUrl: '',
+      ),
+      const PkAudienceMember(userId: amit, displayName: 'Amit', avatarUrl: ''),
+      const PkAudienceMember(
+        userId: 'riya',
+        displayName: 'Riya',
+        avatarUrl: 'https://x.test/r.png',
+      ),
+    ]);
+    await tester.pump(const Duration(milliseconds: 50));
+    final people = pkAudienceOf(pk);
+    expect(asked, [amit]);
+    expect([for (final p in people) p.member.displayName], ['Amit', 'Riya']);
+    expect(people.first.member.avatarUrl, 'https://x.test/amit.png');
+
+    // A photo that reaches the room later replaces the initials.
+    pk.syncLocalRoomAudience(const [
+      PkAudienceMember(
+        userId: 'bo',
+        displayName: 'Bo',
+        avatarUrl: 'https://x.test/b.png',
+      ),
+    ]);
+    expect(pkAudienceOf(pk).single.member.avatarUrl, 'https://x.test/b.png');
+    await leave(tester);
+  });
+
+  testWidgets('a gift seen in room chat and on the socket shows once', (
+    tester,
+  ) async {
+    await enterRoom(tester);
+    rooms.active = _active('chat');
+    await pk.watchRoomBattle('chat', activeBody: rooms.active);
+    const gift = PkGiftEvent(
+      pkId: 'chat',
+      targetSide: PkBattleSide.a,
+      giftId: 'rose',
+      giftName: 'Rose',
+      iconUrl: '',
+      animationUrl: '',
+      soundUrl: '',
+      quantity: 5,
+      pkPoints: 50,
+      senderId: 'amit',
+      senderName: 'Amit',
+      senderAvatar: '',
+    );
+    pk.onRoomChatGift(gift);
+    pk.onRoomPkEvent('pk_score_update', {
+      'battle_id': 'chat',
+      'room1Id': 'room1',
+      'room2Id': 'room2',
+      'room1Score': 50,
+      'room2Score': 0,
+      'lastGift': {
+        'sender_id': 'amit',
+        'receiver_room_id': 'room1',
+        'gift_id': 'rose',
+        'gift_name': 'Rose',
+        'coin_value': 50,
+      },
+    });
+    await tester.pump();
+    expect(pk.recentGiftsA, hasLength(1));
+    expect(pk.sideATopContributors.single.points, 50);
+    expect(pk.scoreA.value, 50);
+    await leave(tester);
+  });
+
   testWidgets('a sheet opened over the winner does not trap or close my room', (
     tester,
   ) async {
@@ -329,7 +450,7 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
     Get.bottomSheet<void>(const SizedBox(height: 80, child: Text('sheet')));
-    await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 31));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('sheet'), findsOneWidget);
     Get.back<void>();

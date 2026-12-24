@@ -1,12 +1,13 @@
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 
 /// Where a PK gift reached this phone from.
-enum PkGiftSource { ownSend, giftEvent, scoreUpdate }
+enum PkGiftSource { ownSend, giftEvent, scoreUpdate, roomChat }
 
 /// Shows each PK gift once.
 ///
-/// The same gift can arrive up to three times: from our own send, the
-/// `PK_GIFT_RECEIVED` event and `lastGift` on a score update. The old check
+/// The same gift can arrive several times: from our own send, the sender's line
+/// in the room chat, the `PK_GIFT_RECEIVED` event and `lastGift` on a score
+/// update. The old check
 /// blocked the same gift from the same person for 20 seconds, so sending a
 /// Rose twice showed only the first.
 class PkGiftDeduper {
@@ -64,7 +65,11 @@ class PkGiftDeduper {
     // Score updates repeat the last gift; the gift event is the better source.
     if (source == PkGiftSource.scoreUpdate && _hasGiftEvents) return false;
 
-    final last = _last[key];
+    // Not every source sends the quantity, so it is left out here.
+    final seenKey =
+        '${event.giftId}|${event.senderId.replaceAll('-', '')}|'
+        '${event.targetSide.name}';
+    final last = _last[seenKey];
     if (last != null) {
       final age = now.difference(last.at);
       if (last.source != source && age < _otherSourceWindow) return false;
@@ -72,7 +77,7 @@ class PkGiftDeduper {
         return false;
       }
     }
-    _last[key] = (source: source, at: now);
+    _last[seenKey] = (source: source, at: now);
     return true;
   }
 }
@@ -87,8 +92,23 @@ bool pkGiftNeedsRoomSend(Map<String, dynamic>? body) {
     return false;
   }
   final message = (body['message'] ?? '').toString().toLowerCase();
+  // Not enough money, or the battle is over: never charge for a room gift then.
+  for (final stop in const [
+    'insufficient',
+    'balance',
+    'ended',
+    'finished',
+    'completed',
+    'not active',
+  ]) {
+    if (message.contains(stop)) return false;
+  }
   if (message.contains('cannot post') ||
       message.contains('participant') ||
+      message.contains('forbidden') ||
+      message.contains('not allowed') ||
+      message.contains('not authorized') ||
+      message.contains('permission') ||
       message.contains('gift not found') ||
       message.contains('invalid gift')) {
     return true;

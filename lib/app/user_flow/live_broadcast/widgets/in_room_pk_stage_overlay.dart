@@ -11,6 +11,7 @@ import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
 
 import 'gift_icon_widget.dart';
 import 'pk_arena_effects.dart';
+import 'pk_audience_sheet.dart';
 
 /// Room actions the PK stage can trigger. Null hides that control, for rooms
 /// whose own header already has it.
@@ -281,15 +282,8 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
               ),
             SizedBox(height: showGiftRows ? 6 : 4),
             _AudienceStrip(
-              fans: [
-                ...controller.sideATopContributors,
-                ...controller.sideBTopContributors,
-              ]..sort((a, b) => b.points.compareTo(a.points)),
-              viewers: [
-                ...controller.sideAAudience,
-                ...controller.sideBAudience,
-              ],
-              onMoreFans: actions.onMoreFans,
+              people: pkAudienceOf(controller),
+              onMore: actions.onMoreFans,
             ),
           ],
         ),
@@ -1209,27 +1203,19 @@ class _GiftRow extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _AudienceStrip extends StatelessWidget {
-  const _AudienceStrip({
-    required this.fans,
-    required this.viewers,
-    this.onMoreFans,
-  });
+  const _AudienceStrip({required this.people, this.onMore});
 
-  /// Gifters, biggest first; the first wears the crown.
-  final List<PkAudienceMember> fans;
-  final List<PkAudienceMember> viewers;
-  final VoidCallback? onMoreFans;
+  /// Gifters first, biggest first; the first gifter wears the crown.
+  final List<PkPerson> people;
+  final VoidCallback? onMore;
 
   static const _slot = 38.0;
 
   @override
   Widget build(BuildContext context) {
-    final seen = <String>{};
-    final people = [
-      for (final m in [...fans, ...viewers])
-        if (seen.add(m.userId)) m,
-    ];
-    final crowned = fans.isEmpty ? '' : fans.first.userId;
+    final crowned = people.isNotEmpty && people.first.member.points > 0
+        ? people.first.member.userId
+        : '';
     return Container(
       height: 46,
       margin: const EdgeInsets.symmetric(horizontal: 6),
@@ -1286,78 +1272,115 @@ class _AudienceStrip extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(width: 6),
           Expanded(
             child: LayoutBuilder(
               builder: (context, box) {
-                final fit = (box.maxWidth / _slot).floor().clamp(0, 6);
+                // Fill the row, and give up a place for "More" only when
+                // someone would be left out.
+                final all = (box.maxWidth / _slot).floor();
+                final fits = people.length <= all;
+                final shown = fits
+                    ? people.length
+                    : ((box.maxWidth - _moreWidth) / _slot).floor().clamp(
+                        0,
+                        people.length,
+                      );
                 return Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    for (final m in people.take(fit))
-                      SizedBox(
-                        width: _slot,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          alignment: Alignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(1.6),
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  colors: [
-                                    PkArenaColors.gold,
-                                    Color(0xFFFF6AC1),
-                                  ],
-                                ),
-                              ),
-                              child: AppUserAvatar(
-                                name: m.displayName,
-                                imageUrl: m.avatarUrl,
-                                size: 29,
-                                showFrame: false,
-                              ),
-                            ),
-                            if (m.userId == crowned)
-                              const Positioned(
-                                top: -9,
-                                child: CustomPaint(
-                                  size: Size(20, 15),
-                                  painter: PkCrownPainter(),
-                                ),
-                              ),
-                          ],
+                    for (final p in people.take(shown))
+                      _face(p.member, p.member.userId == crowned),
+                    if (people.isEmpty)
+                      const Expanded(
+                        child: Text(
+                          'Waiting for viewers…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Colors.white60, fontSize: 11),
                         ),
                       ),
+                    if (!fits) ...[
+                      const Spacer(),
+                      _moreButton(people.length - shown),
+                    ],
                   ],
                 );
               },
             ),
           ),
-          if (onMoreFans != null)
-            Material(
-              color: const Color(0xFF7A2BF5),
-              borderRadius: BorderRadius.circular(14),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onMoreFans,
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                  child: Text(
-                    'More\nFans >',
-                    textAlign: TextAlign.center,
-                    textScaler: TextScaler.noScaling,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 11,
-                      height: 1.2,
-                    ),
-                  ),
+        ],
+      ),
+    );
+  }
+
+  static const _moreWidth = 58.0;
+
+  Widget _face(PkAudienceMember m, bool crowned) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onMore,
+      child: SizedBox(
+        width: _slot,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(1.6),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [PkArenaColors.gold, Color(0xFFFF6AC1)],
+                ),
+              ),
+              child: AppUserAvatar(
+                name: m.displayName,
+                imageUrl: m.avatarUrl,
+                size: 31,
+                showFrame: false,
+              ),
+            ),
+            if (crowned)
+              const Positioned(
+                top: -9,
+                child: CustomPaint(
+                  size: Size(20, 15),
+                  painter: PkCrownPainter(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _moreButton(int hidden) {
+    return SizedBox(
+      width: _moreWidth,
+      child: Material(
+        color: const Color(0xFF7A2BF5),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onMore,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '+${pkCompactNumber(hidden)}\nMore >',
+                textAlign: TextAlign.center,
+                textScaler: TextScaler.noScaling,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                  height: 1.2,
                 ),
               ),
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

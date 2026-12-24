@@ -17,6 +17,7 @@ import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebrat
 import 'package:qobo_one_live/services/pk/pk_invitation_inbox.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
 import 'package:qobo_one_live/services/realtime/user_realtime_socket_service.dart';
+import 'package:qobo_one_live/services/user_photo_lookup.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/logger_utils/logger_utils.dart';
 import 'package:qobo_one_live/utils/ui_utils/coin_fly_overlay.dart';
@@ -1358,9 +1359,72 @@ class PkV1Controller extends GetxController {
     List<PkAudienceMember> members,
   ) {
     final s = session.value;
-    return members
-        .where((m) => m.userId.isNotEmpty && !_isPkSideHost(m.userId, s))
-        .toList();
+    final seen = <String>{};
+    _queuePhotoLookup();
+    return [
+      for (final m in members)
+        if (m.userId.isNotEmpty &&
+            !_isPkSideHost(m.userId, s) &&
+            seen.add(ZegoLiveIdUtils.sanitizeUserId(m.userId)))
+          _withPhoto(m),
+    ];
+  }
+
+  List<RxList<PkAudienceMember>> get _peopleLists => [
+    sideATopContributors,
+    sideBTopContributors,
+    sideAAudience,
+    sideBAudience,
+  ];
+
+  /// [m] with [other], then the looked-up profile, filling what is missing.
+  PkAudienceMember _withPhoto(PkAudienceMember m, [PkAudienceMember? other]) {
+    final photo = UserPhotoLookup.instance.cached(m.userId);
+    String pick(String own, String? a, String? b) => own.isNotEmpty
+        ? own
+        : (a ?? '').isNotEmpty
+        ? a!
+        : (b ?? '');
+    final named = m.displayName.isNotEmpty && m.displayName != 'Viewer';
+    final name = pick(
+      named ? m.displayName : '',
+      other?.displayName == 'Viewer' ? '' : other?.displayName,
+      photo?.name,
+    );
+    return PkAudienceMember(
+      userId: m.userId,
+      displayName: name.isEmpty ? 'Viewer' : name,
+      avatarUrl: pick(m.avatarUrl, other?.avatarUrl, photo?.avatarUrl),
+      frameUrl: pick(m.frameUrl, other?.frameUrl, photo?.frameUrl),
+      points: m.points,
+      rank: m.rank,
+    );
+  }
+
+  bool _photoLookupQueued = false;
+
+  /// Fetches photos for people the server or Zego named without one.
+  void _queuePhotoLookup() {
+    if (_photoLookupQueued) return;
+    _photoLookupQueued = true;
+    scheduleMicrotask(() async {
+      _photoLookupQueued = false;
+      final pkId = session.value?.pkId ?? '';
+      if (isClosed || pkId.isEmpty || pkId.startsWith('ui_preview_')) return;
+      final photos = UserPhotoLookup.instance;
+      final missing = <String>{
+        for (final list in _peopleLists)
+          for (final m in list)
+            if (m.avatarUrl.isEmpty && photos.cached(m.userId) == null)
+              m.userId,
+      };
+      if (missing.isEmpty) return;
+      final found = await photos.load(missing.take(40));
+      if (!found || isClosed || session.value?.pkId != pkId) return;
+      for (final list in _peopleLists) {
+        if (list.isNotEmpty) list.assignAll(list.map(_withPhoto).toList());
+      }
+    });
   }
 
   void _applyAudiencesFromSession(PkSession s, {required bool keepWhenEmpty}) {
@@ -1382,10 +1446,15 @@ class PkV1Controller extends GetxController {
   void _mergeRoomAudience() {
     if (session.value == null || _roomAudience.isEmpty) return;
     final list = isSelfSideA ? sideAAudience : sideBAudience;
-    final missing = _filterAudienceMembers(_roomAudience)
-        .where((m) => !list.any((known) => _idsMatch(known.userId, m.userId)))
-        .toList();
-    if (missing.isNotEmpty) list.addAll(missing);
+    final room = _filterAudienceMembers(_roomAudience);
+    PkAudienceMember? inRoom(PkAudienceMember known) =>
+        room.firstWhereOrNull((m) => _idsMatch(m.userId, known.userId));
+    list.assignAll([
+      // A photo or name that arrives later must reach the row on screen too.
+      for (final known in list) _withPhoto(known, inRoom(known)),
+      for (final m in room)
+        if (!list.any((known) => _idsMatch(known.userId, m.userId))) m,
+    ]);
   }
 
   /// Push the current live room's audience onto the local host's PK side.
@@ -1817,6 +1886,7 @@ class PkV1Controller extends GetxController {
       ),
       source: PkGiftSource.ownSend,
     );
+    _announceGift(gift, side, count, s);
     var replyHasScore = false;
     // Server lists already include this gift, so they go on after the local
     // bump. The PK_SCORE_UPDATE broadcast confirms for everyone.
@@ -1853,6 +1923,42 @@ class PkV1Controller extends GetxController {
     }
     unawaited(refreshSession(s.pkId));
     return true;
+  }
+
+  void _announceGift(
+    PkGiftCatalogItem gift,
+    PkBattleSide side,
+    int count,
+    PkSession s,
+  ) {
+    if (!Get.isRegistered<LiveBroadcastController>()) return;
+    unawaited(
+      Get.find<LiveBroadcastController>().announcePkGift(
+        PkGiftEvent(
+          pkId: s.pkId,
+          targetSide: side,
+          giftId: gift.id,
+          giftName: gift.name,
+          iconUrl: gift.iconUrl,
+          animationUrl: gift.animationUrl,
+          soundUrl: gift.soundUrl,
+          quantity: count,
+          pkPoints: math.max(0, gift.pkPointValue) * count,
+          senderId: selfUserId,
+          senderName: '',
+          senderAvatar: '',
+        ),
+        hostName: (side == PkBattleSide.b ? s.sideB : s.sideA).displayName,
+      ),
+    );
+  }
+
+  /// A viewer's gift read from this room's chat.
+  void onRoomChatGift(PkGiftEvent gift) {
+    if (_resultHandled || session.value?.pkId != gift.pkId) return;
+    _presentPkGift(gift, source: PkGiftSource.roomChat);
+    // The score comes from the server, never from a chat line.
+    unawaited(refreshSession(gift.pkId));
   }
 
   /// Sends through the normal room gift API, straight to that side's host.
@@ -2039,8 +2145,9 @@ class PkV1Controller extends GetxController {
         if (!identical(m, known)) m,
     ];
     final at = ranked.indexWhere((m) => m.points < member.points);
-    ranked.insert(at < 0 ? ranked.length : at, member);
+    ranked.insert(at < 0 ? ranked.length : at, _withPhoto(member));
     list.assignAll(ranked.take(5));
+    _queuePhotoLookup();
   }
 
   // ========================================================================
@@ -2205,6 +2312,12 @@ class PkV1Controller extends GetxController {
     PkWinnerCelebrationOverlay.show(
       result: r,
       session: currentSession,
+      // Shown early, it stays until the battle clock would have run out.
+      hold: Duration(
+        seconds: _earlyFinishTriggered
+            ? math.min(remainingSeconds.value, winnerRevealLeadSec)
+            : 0,
+      ),
       topSupporters: switch (PkWinnerCelebrationOverlay.winnerOf(r)) {
         PkBattleSide.a => sideATopContributors.toList(),
         PkBattleSide.b => sideBTopContributors.toList(),

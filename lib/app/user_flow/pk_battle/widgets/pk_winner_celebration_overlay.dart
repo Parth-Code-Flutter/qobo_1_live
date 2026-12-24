@@ -13,11 +13,12 @@ import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
 /// Full-screen PK winner show: the two colours clash, the winner's colour takes
 /// the screen, wings open, the crown lands, then fireworks and confetti.
 ///
-/// Auto-dismisses after [displayDuration].
+/// Stays for `hold`, the rest of the battle clock, or until the user closes it.
 class PkWinnerCelebrationOverlay {
   PkWinnerCelebrationOverlay._();
 
-  static const displayDuration = Duration(seconds: 7);
+  /// Shortest stay, for a battle that ended with no time left on its clock.
+  static const minHold = Duration(seconds: 10);
 
   static Route<dynamic>? _route;
   static int _generation = 0;
@@ -30,9 +31,11 @@ class PkWinnerCelebrationOverlay {
     required PkResult result,
     PkSession? session,
     List<PkAudienceMember> topSupporters = const [],
+    Duration hold = minHold,
     required VoidCallback onFinished,
   }) {
     dismiss();
+    if (hold < minHold) hold = minHold;
     final generation = _generation;
     _showing = true;
 
@@ -49,7 +52,7 @@ class PkWinnerCelebrationOverlay {
       onFinished();
     }
 
-    _dismissTimer = Timer(displayDuration, finish);
+    _dismissTimer = Timer(hold, finish);
 
     BuildContext? navigatorContext;
     try {
@@ -84,6 +87,8 @@ class PkWinnerCelebrationOverlay {
             scoreB: result.scoreB,
             winnerSide: winnerSide,
             topSupporters: topSupporters.take(3).toList(),
+            hold: hold,
+            onClose: finish,
           );
         },
       ),
@@ -145,6 +150,8 @@ class _PkWinnerCelebrationView extends StatefulWidget {
     required this.scoreB,
     required this.winnerSide,
     required this.topSupporters,
+    required this.hold,
+    required this.onClose,
   });
 
   final String title;
@@ -154,6 +161,8 @@ class _PkWinnerCelebrationView extends StatefulWidget {
   final int scoreB;
   final PkBattleSide winnerSide;
   final List<PkAudienceMember> topSupporters;
+  final Duration hold;
+  final VoidCallback onClose;
 
   @override
   State<_PkWinnerCelebrationView> createState() =>
@@ -168,13 +177,18 @@ class _PkWinnerCelebrationViewState extends State<_PkWinnerCelebrationView>
 
   late final AnimationController _show = AnimationController(
     vsync: this,
-    duration: PkWinnerCelebrationOverlay.displayDuration,
+    duration: widget.hold,
   );
 
   /// Seconds since the reveal; every effect reads this one clock.
   late final Animation<double> _clock = _show.drive(
-    Tween<double>(begin: 0, end: PkVictoryBeats.total),
+    Tween<double>(begin: 0, end: _holdSec),
   );
+
+  double get _holdSec => widget.hold.inMilliseconds / 1000;
+
+  late int _secondsLeft = widget.hold.inSeconds;
+  Timer? _countdown;
 
   final _sound = LuckyTapSound();
   Timer? _soundTimer;
@@ -199,13 +213,21 @@ class _PkWinnerCelebrationViewState extends State<_PkWinnerCelebrationView>
   };
 
   @override
+  void initState() {
+    super.initState();
+    _countdown = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_secondsLeft > 0) setState(() => _secondsLeft--);
+    });
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
     if (MediaQuery.disableAnimationsOf(context)) {
       // Reduced motion: show the finished scene, still.
-      _show.value = 4.6 / PkVictoryBeats.total;
+      _show.value = 4.6 / _holdSec;
       return;
     }
     _show
@@ -236,6 +258,7 @@ class _PkWinnerCelebrationViewState extends State<_PkWinnerCelebrationView>
 
   @override
   void dispose() {
+    _countdown?.cancel();
     _soundTimer?.cancel();
     _sound.close();
     _show.dispose();
@@ -244,61 +267,121 @@ class _PkWinnerCelebrationViewState extends State<_PkWinnerCelebrationView>
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: DefaultTextStyle(
-        style: const TextStyle(fontFamily: 'Poppins', color: Colors.white),
-        child: AnimatedBuilder(
-          animation: _clock,
-          builder: (_, child) {
-            final t = _clock.value;
-            final jolt = t < PkVictoryBeats.clash
-                ? 0.0
-                : 1 - PkVictoryBeats.at(t, PkVictoryBeats.clash, 0.45);
-            return Opacity(
-              opacity:
-                  1 -
-                  PkVictoryBeats.at(
-                    t,
-                    PkVictoryBeats.fadeOut,
-                    PkVictoryBeats.total - PkVictoryBeats.fadeOut,
+    return PopScope(
+      canPop: false,
+      // The back button closes the winner and never the live room behind it.
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) widget.onClose();
+      },
+      child: Material(
+        color: Colors.transparent,
+        child: DefaultTextStyle(
+          style: const TextStyle(fontFamily: 'Poppins', color: Colors.white),
+          child: AnimatedBuilder(
+            animation: _clock,
+            builder: (_, child) {
+              final t = _clock.value;
+              final jolt = t < PkVictoryBeats.clash
+                  ? 0.0
+                  : 1 - PkVictoryBeats.at(t, PkVictoryBeats.clash, 0.45);
+              return Opacity(
+                opacity: 1 - PkVictoryBeats.at(t, _holdSec - 0.4, 0.4),
+                child: Transform.translate(
+                  offset: Offset(
+                    math.sin(t * 70) * 9 * jolt,
+                    math.cos(t * 58) * 7 * jolt,
                   ),
-              child: Transform.translate(
-                offset: Offset(
-                  math.sin(t * 70) * 9 * jolt,
-                  math.cos(t * 58) * 7 * jolt,
+                  child: child,
                 ),
-                child: child,
-              ),
-            );
-          },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _paint(
-                PkVictoryBackdropPainter(clock: _clock, winner: _winnerSign),
-              ),
-              _paint(PkFireworksPainter(clock: _clock, tint: _tint)),
-              SafeArea(
-                child: Align(
-                  alignment: const Alignment(0, -0.22),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SizedBox(width: 360, child: _hero()),
+              );
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _paint(
+                  PkVictoryBackdropPainter(clock: _clock, winner: _winnerSign),
+                ),
+                _paint(PkFireworksPainter(clock: _clock, tint: _tint)),
+                SafeArea(
+                  child: Align(
+                    alignment: const Alignment(0, -0.22),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SizedBox(width: 360, child: _hero()),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (widget.winnerSide != PkBattleSide.none)
-                _paint(PkConfettiPainter(clock: _clock, tint: _tint)),
-            ],
+                if (widget.winnerSide != PkBattleSide.none)
+                  _paint(PkConfettiPainter(clock: _clock, tint: _tint)),
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: _closeButton(),
+                    ),
+                  ),
+                ),
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 20),
+                      child: _backToRoom(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _closeButton() => Semantics(
+    button: true,
+    label: 'Close winner screen',
+    child: Material(
+      color: Colors.black45,
+      shape: const CircleBorder(side: BorderSide(color: Colors.white38)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.onClose,
+        child: const SizedBox(
+          width: 44,
+          height: 44,
+          child: Icon(Icons.close_rounded, color: Colors.white, size: 24),
+        ),
+      ),
+    ),
+  );
+
+  Widget _backToRoom() => Material(
+    color: const Color(0xB3000000),
+    shape: const StadiumBorder(side: BorderSide(color: Colors.white38)),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: widget.onClose,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+        child: Text(
+          _secondsLeft > 0 ? 'Back to room · ${_secondsLeft}s' : 'Back to room',
+          textScaler: TextScaler.noScaling,
+          style: const TextStyle(
+            color: Colors.white,
+            fontFamily: 'Poppins',
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    ),
+  );
 
   Widget _paint(CustomPainter painter) => IgnorePointer(
     child: RepaintBoundary(

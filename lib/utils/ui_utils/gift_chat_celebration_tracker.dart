@@ -21,6 +21,7 @@ class GiftChatCelebrationTracker {
     required Iterable<GiftChatEvent> events,
     required String myUserId,
     void Function(GiftChatEvent event)? onPeerGift,
+    bool Function(GiftChatEvent event)? shownElsewhere,
     List<Map<String, String>> giftCatalog = const [],
   }) {
     final gifts = events.toList(growable: false);
@@ -48,6 +49,7 @@ class GiftChatCelebrationTracker {
       if (isMine) continue;
 
       lastPeer = event;
+      if (shownElsewhere?.call(event) ?? false) continue;
       GiftMediaUtils.showCelebrationFromChatLabel(
         event.message,
         enqueueIfBusy: queued,
@@ -58,6 +60,10 @@ class GiftChatCelebrationTracker {
     }
     if (lastPeer != null) _lastCelebratedKey = lastPeer.key;
   }
+
+  /// For live streams, which only deliver new messages. Without this the first
+  /// gift after joining counted as history and never showed.
+  void expectNoHistory() => _bootstrapDone = true;
 
   /// Clears state when leaving a room/call so the next session bootstraps cleanly.
   void reset() {

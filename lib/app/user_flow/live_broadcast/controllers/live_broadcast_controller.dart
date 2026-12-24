@@ -30,6 +30,7 @@ import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/services/realtime/user_realtime_socket_service.dart';
 import 'package:qobo_one_live/services/room/join_approval_service.dart';
 import 'package:qobo_one_live/services/session/session_earnings_tracker.dart';
+import 'package:qobo_one_live/services/user_photo_lookup.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/api_image_utils.dart';
 import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
@@ -340,6 +341,10 @@ class LiveBroadcastController extends GetxController {
       floorAudience,
       audioRoomSeats,
     ], (_) => _syncPkLocalAudience());
+    _viewerPhotoWorker = ever(
+      liveViewers,
+      (_) => unawaited(_fillViewerPhotos()),
+    );
     _startViewerPkWatch();
     // Host + audience both read the host session total for the AppBar pill.
     _startSessionEarningsPolling();
@@ -700,8 +705,9 @@ class LiveBroadcastController extends GetxController {
       String? avatar,
     }) {
       final id = userId.trim();
-      if (id.isEmpty || seen.contains(id) || isExcluded(id)) return;
-      seen.add(id);
+      // The API sends ids with dashes and Zego without: still one person.
+      if (id.isEmpty || isExcluded(id)) return;
+      if (!seen.add(ZegoLiveIdUtils.sanitizeUserId(id))) return;
       members.add(
         PkAudienceMember(
           userId: id,
@@ -3385,12 +3391,12 @@ class LiveBroadcastController extends GetxController {
           id: user.id,
           targetId: isHostUser && hostTargetId.isNotEmpty
               ? hostTargetId
-              : user.id,
+              : ZegoLiveIdUtils.toApiUserId(user.id),
           name: user.name.isNotEmpty ? user.name : 'Viewer',
           isHostUser: isHostUser,
           isCurrentUser: isCurrentUser,
           avatarUrl: isHostUser ? hostAvatarUrl.value : null,
-          previous: previousById[user.id],
+          previous: previousById[ZegoLiveIdUtils.sanitizeUserId(user.id)],
         );
       }),
     );
@@ -3436,12 +3442,89 @@ class LiveBroadcastController extends GetxController {
             ),
           ),
       giftCatalog: giftCatalog.toList(),
+      shownElsewhere: _showPeerPkGift,
       onPeerGift: (event) {
         unawaited(
           _handlePeerGiftEarnings(event.message, senderId: event.senderId),
         );
       },
     );
+  }
+
+  /// Tells the room about a PK gift: a chat line for everyone, and the gift
+  /// itself on phones that miss the server's PK event.
+  Future<void> announcePkGift(PkGiftEvent gift, {String hostName = ''}) async {
+    unawaited(loadWalletBalance());
+    final count = gift.quantity > 1 ? ' x${gift.quantity}' : '';
+    final to = hostName.trim().isEmpty ? '' : ' to ${hostName.trim()}';
+    final label = GiftMediaUtils.buildChatLabel(
+      giftName: '${gift.giftName}$count$to',
+      giftIcon: gift.iconUrl,
+      animationUrl: gift.animationUrl,
+      soundUrl: gift.soundUrl,
+      senderId: _currentUserId(),
+      // Any id marks it as a gift to one person, not to the whole room.
+      receiverId: 'pk',
+      giftId: gift.giftId,
+      hitId:
+          'pk~${gift.pkId}~${pkSideToApi(gift.targetSide)}~'
+          '${gift.quantity}~${gift.pkPoints}~'
+          '${DateTime.now().millisecondsSinceEpoch}',
+      // The server already counted it. Peers must not add earnings again.
+      displayOnly: true,
+    );
+    try {
+      final sent = isLiveStreamingSession
+          ? await _sendExpressLiveMessage(label)
+          : await ZegoUIKit().sendInRoomMessage(label);
+      if (sent) return;
+    } catch (_) {}
+    if (isClosed) return;
+    chatMessages.add({
+      'sender': 'You',
+      'message': stripGiftAnimMarker(label),
+      'translation': '',
+      'isTranslated': false,
+      'isSystem': true,
+    });
+  }
+
+  /// Shows a viewer's PK gift on the PK stage. False when it is not one, or its
+  /// battle is not on this screen.
+  bool _showPeerPkGift(GiftChatEvent event) {
+    final hit = RegExp(
+      r'\[\[giftHit:pk~([^\]]*)\]\]',
+    ).firstMatch(event.message)?.group(1)?.split('~');
+    if (hit == null || hit.length < 4) return false;
+    if (!Get.isRegistered<PkV1Controller>()) return false;
+    final pk = Get.find<PkV1Controller>();
+    if (pk.session.value?.pkId != hit[0]) return false;
+    final senderId = ZegoLiveIdUtils.toApiUserId(event.senderId);
+    final row = liveViewers.firstWhereOrNull(
+      (v) => _userIdsMatch(v['id']?.toString() ?? '', event.senderId),
+    );
+    final giftId =
+        RegExp(
+          r'\[\[giftId:([^\]]*)\]\]',
+        ).firstMatch(event.message)?.group(1) ??
+        '';
+    pk.onRoomChatGift(
+      PkGiftEvent(
+        pkId: hit[0],
+        targetSide: pkSideFromRaw(hit[1]),
+        giftId: giftId,
+        giftName: 'Gift',
+        iconUrl: '',
+        animationUrl: parseGiftAnimUrl(event.message) ?? '',
+        soundUrl: parseGiftSoundUrl(event.message) ?? '',
+        quantity: int.tryParse(hit[2]) ?? 1,
+        pkPoints: int.tryParse(hit[3]) ?? 0,
+        senderId: senderId,
+        senderName: row?['name']?.toString() ?? 'Viewer',
+        senderAvatar: row?['avatarUrl']?.toString() ?? '',
+      ),
+    );
+    return true;
   }
 
   void _maybeCelebrateIncomingEmoji(
@@ -4076,20 +4159,6 @@ class LiveBroadcastController extends GetxController {
     final text = chatTextController.text.trim();
     if (text.isEmpty) return;
 
-    // During host-vs-host PK early-finish / reveal, freeze chat only.
-    if (isInRoomPkActive && Get.isRegistered<PkV1Controller>()) {
-      final pk = Get.find<PkV1Controller>();
-      if (pk.interactionsLocked.value ||
-          pk.stage.value == PkArenaStage.finished) {
-        _showRoomToast(
-          'PK Battle',
-          'Chat is paused while the winner is revealed.',
-          isWarning: true,
-        );
-        return;
-      }
-    }
-
     final badWords = ['bad', 'scam', 'spam', 'abuse', 'hate', 'cheat', 'fraud'];
     var moderatedText = text;
     var containsBadWord = false;
@@ -4107,41 +4176,24 @@ class LiveBroadcastController extends GetxController {
 
     chatTextController.clear();
 
-    if (!isZegoConnected.value) {
-      chatMessages.add({
-        'sender': 'You',
-        'message': moderatedText,
-        'translation': '',
-        'isTranslated': false,
-        'isSystem': false,
-        'isSvip': _currentUserIsSvip(),
-      });
-      return;
+    // Always really send. A message kept only on this phone looked sent while
+    // nobody else in the room could read it.
+    var sent = await _sendRoomText(moderatedText);
+    if (!sent) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (isClosed) return;
+      sent = await _sendRoomText(moderatedText);
     }
-
-    try {
-      // Group-call (audio/video) rooms have no live-streaming facade mounted,
-      // so their chat must go through the base UIKit message bus directly.
-      final sent = isLiveStreamingSession
-          ? await _sendExpressLiveMessage(moderatedText)
-          : isGroupCallRoom
-          ? await ZegoUIKit().sendInRoomMessage(moderatedText)
-          : await ZegoUIKitPrebuiltLiveStreamingController().message.send(
-              moderatedText,
-            );
-      if (!sent) {
-        _showRoomToast(
-          'Message not sent',
-          'Unable to send message to the room.',
-          isError: true,
-        );
-      }
-    } catch (_) {
+    if (!sent) {
+      if (isClosed) return;
+      // Give the words back so they can be sent again.
+      if (chatTextController.text.isEmpty) chatTextController.text = text;
       _showRoomToast(
         'Message not sent',
-        'Chat is not ready yet. Please try again.',
+        'Check your connection and try again.',
         isError: true,
       );
+      return;
     }
 
     if (containsBadWord) {
@@ -4150,6 +4202,20 @@ class LiveBroadcastController extends GetxController {
         'Your comment was automatically filtered to keep the room safe.',
         isWarning: true,
       );
+    }
+  }
+
+  Future<bool> _sendRoomText(String text) async {
+    try {
+      // Group-call (audio/video) rooms have no live-streaming facade mounted,
+      // so their chat must go through the base UIKit message bus directly.
+      return isLiveStreamingSession
+          ? await _sendExpressLiveMessage(text)
+          : isGroupCallRoom
+          ? await ZegoUIKit().sendInRoomMessage(text)
+          : await ZegoUIKitPrebuiltLiveStreamingController().message.send(text);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -4214,8 +4280,11 @@ class LiveBroadcastController extends GetxController {
     }
 
     if (giftEvents.isNotEmpty) {
-      _giftCelebrationTracker.onGiftMessages(
+      _giftCelebrationTracker
+        ..expectNoHistory()
+        ..onGiftMessages(
         myUserId: localId,
+        shownElsewhere: _showPeerPkGift,
         events: giftEvents,
         giftCatalog: giftCatalog.toList(),
         onPeerGift: (event) {
@@ -4239,7 +4308,7 @@ class LiveBroadcastController extends GetxController {
     _markLiveJoinLeft(ids);
     liveViewers.removeWhere((item) {
       final id = item['id']?.toString() ?? '';
-      return ids.contains(id);
+      return ids.any((left) => _userIdsMatch(left, id));
     });
     viewerCount.value = liveViewers.length;
     _updatePeakAudienceCount();
@@ -4269,12 +4338,12 @@ class LiveBroadcastController extends GetxController {
           id: user.id,
           targetId: isHostUser && hostTargetId.isNotEmpty
               ? hostTargetId
-              : user.id,
+              : ZegoLiveIdUtils.toApiUserId(user.id),
           name: user.name.trim().isNotEmpty ? user.name.trim() : 'Viewer',
           isHostUser: isHostUser,
           isCurrentUser: isCurrentUser,
           avatarUrl: isHostUser ? hostAvatarUrl.value : null,
-          previous: previousById[user.id],
+          previous: previousById[ZegoLiveIdUtils.sanitizeUserId(user.id)],
         );
       }).toList();
     }
@@ -4285,7 +4354,9 @@ class LiveBroadcastController extends GetxController {
       final next = liveViewers.toList();
       for (final viewer in mapped()) {
         final id = viewer['id']?.toString() ?? '';
-        final index = next.indexWhere((item) => item['id']?.toString() == id);
+        final index = next.indexWhere(
+          (item) => _userIdsMatch(item['id']?.toString() ?? '', id),
+        );
         if (index >= 0) {
           next[index] = {...next[index], ...viewer};
         } else {
@@ -4933,7 +5004,9 @@ class LiveBroadcastController extends GetxController {
     if (roomGift && isInRoomPkActive && Get.isRegistered<PkV1Controller>()) {
       final pk = Get.find<PkV1Controller>();
       final session = pk.session.value;
-      if (Get.isBottomSheetOpen == true) return;
+      if (PkGiftPickerSheet.isOpen) return;
+      // Another sheet used to make this button do nothing at all.
+      if (Get.isBottomSheetOpen == true) Get.back<void>();
       Get.bottomSheet(
         PkGiftPickerSheet(
           controller: pk,
@@ -5727,9 +5800,20 @@ class LiveBroadcastController extends GetxController {
     final id = viewer['id']?.toString().trim() ?? '';
     if (id.isEmpty) return;
     final next = liveViewers.toList();
-    final index = next.indexWhere((item) => item['id']?.toString() == id);
+    final index = next.indexWhere(
+      (item) => _userIdsMatch(item['id']?.toString() ?? '', id),
+    );
     if (index >= 0) {
-      next[index] = {...next[index], ...viewer};
+      final known = next[index];
+      // Join events often leave the photo or name out; keep what we have.
+      next[index] = {
+        ...known,
+        for (final MapEntry(:key, :value) in viewer.entries)
+          if (value != null && !(key == 'name' && value == 'Viewer'))
+            key: value,
+        'id': known['id'],
+        'isHost': known['isHost'] == true,
+      };
     } else {
       next.add(viewer);
     }
@@ -5748,7 +5832,9 @@ class LiveBroadcastController extends GetxController {
           'viewer_id',
         ]);
     if (id == null || id.isEmpty) return;
-    liveViewers.removeWhere((item) => item['id']?.toString() == id);
+    liveViewers.removeWhere(
+      (item) => _userIdsMatch(item['id']?.toString() ?? '', id),
+    );
     viewerCount.value = liveViewers.length;
   }
 
@@ -5798,8 +5884,44 @@ class LiveBroadcastController extends GetxController {
     return {
       for (final item in liveViewers)
         if ((item['id']?.toString() ?? '').isNotEmpty)
-          item['id'].toString(): item,
+          ZegoLiveIdUtils.sanitizeUserId(item['id'].toString()): item,
     };
+  }
+
+  Worker? _viewerPhotoWorker;
+
+  /// Zego's viewer list has no photos, so they come from the public profile.
+  Future<void> _fillViewerPhotos() async {
+    bool needsPhoto(Map<String, dynamic> row) =>
+        row['isHost'] != true &&
+        (row['avatarUrl']?.toString().trim() ?? '').isEmpty;
+    String idOf(Map<String, dynamic> row) =>
+        (row['targetId'] ?? row['id'] ?? '').toString();
+
+    final photos = UserPhotoLookup.instance;
+    final missing = [
+      for (final row in liveViewers)
+        if (needsPhoto(row) && photos.cached(idOf(row)) == null) idOf(row),
+    ];
+    if (missing.isEmpty) return;
+    final found = await photos.load(missing.take(40));
+    if (!found || isClosed) return;
+    var changed = false;
+    final rows = liveViewers.map((row) {
+      final photo = needsPhoto(row) ? photos.cached(idOf(row)) : null;
+      if (photo == null) return row;
+      final unnamed = row['name'] == 'Viewer' && photo.name.isNotEmpty;
+      if (photo.avatarUrl.isEmpty && !unnamed) return row;
+      changed = true;
+      return {
+        ...row,
+        if (photo.avatarUrl.isNotEmpty) 'avatarUrl': photo.avatarUrl,
+        if (photo.frameUrl.isNotEmpty && row['avatarFrameUrl'] == null)
+          'avatarFrameUrl': photo.frameUrl,
+        if (unnamed) 'name': photo.name,
+      };
+    }).toList();
+    if (changed) liveViewers.assignAll(rows);
   }
 
   /// Keeps a viewer's photo and avatar frame when Zego replaces the row.
@@ -5820,7 +5942,8 @@ class LiveBroadcastController extends GetxController {
         ? avatarUrl!.trim()
         : (isCurrentUser && sessionPhoto.isNotEmpty)
         ? sessionPhoto
-        : previous?['avatarUrl']?.toString();
+        : (previous?['avatarUrl']?.toString() ??
+              UserPhotoLookup.instance.cached(targetId)?.avatarUrl);
     final hostFrame = hostAvatarFrameUrl.value?.trim() ?? '';
     final mine = session?.profileFrameUrl.trim() ?? '';
     final frame = isHostUser && hostFrame.isNotEmpty
@@ -5838,7 +5961,9 @@ class LiveBroadcastController extends GetxController {
     return <String, dynamic>{
       'id': id,
       'targetId': targetId,
-      'name': name,
+      'name': name == 'Viewer'
+          ? (previous?['name']?.toString() ?? name)
+          : name,
       if (photo != null && photo.trim().isNotEmpty) 'avatarUrl': photo.trim(),
       if (frame != null && frame.trim().isNotEmpty)
         'avatarFrameUrl': frame.trim(),
@@ -8644,6 +8769,7 @@ class LiveBroadcastController extends GetxController {
     _pkActiveWorker?.dispose();
     _pkActiveWorker = null;
     _pkAudienceWorker?.dispose();
+    _viewerPhotoWorker?.dispose();
     _closeViewerPk();
     LuckyDemoCelebration.dismiss();
     LuckyGiftTrail.dismiss();

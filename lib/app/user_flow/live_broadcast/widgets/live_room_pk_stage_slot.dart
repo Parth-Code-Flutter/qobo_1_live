@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
@@ -5,6 +7,7 @@ import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controll
 import '../controllers/live_broadcast_controller.dart';
 import 'in_room_pk_stage_overlay.dart';
 import 'pk_arena_effects.dart';
+import 'pk_audience_sheet.dart';
 
 /// PK stage for live streaming. Edge to edge, so the cameras fill the screen.
 class LiveRoomPkStageSlot extends StatelessWidget {
@@ -27,19 +30,29 @@ class LiveRoomPkStageSlot extends StatelessWidget {
       final canFollow = !live.isHost.value && !live.isFollowingHost.value;
 
       return LayoutBuilder(
-        builder: (context, constraints) => Align(
-          alignment: Alignment.topCenter,
-          child: InRoomPkStageOverlay(
-            controller: Get.find<PkV1Controller>(),
-            compact: MediaQuery.sizeOf(context).width < 390,
-            maxHeight: constraints.maxHeight.clamp(minHeight, maxHeightCap),
-            actions: PkStageActions(
-              onGift: live.isHost.value
-                  ? null
-                  : (side) => live.openGiftsSheet(pkGiftSide: side),
-              onMoreFans: live.openViewersSheet,
-              onClose: live.isHost.value ? null : live.leaveRoom,
-              onFollow: canFollow ? live.toggleFollowHost : null,
+        // The keyboard leaves less room than the stage needs. Cut the stage off
+        // at the bottom instead of squeezing it, so the chat box stays visible.
+        builder: (context, constraints) => ClipRect(
+          clipBehavior: constraints.maxHeight < minHeight
+              ? Clip.hardEdge
+              : Clip.none,
+          child: OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: 0,
+            maxHeight: math.max(constraints.maxHeight, minHeight),
+            child: InRoomPkStageOverlay(
+              controller: Get.find<PkV1Controller>(),
+              compact: MediaQuery.sizeOf(context).width < 390,
+              maxHeight: constraints.maxHeight.clamp(minHeight, maxHeightCap),
+              actions: PkStageActions(
+                onGift: live.isHost.value
+                    ? null
+                    : (side) => live.openGiftsSheet(pkGiftSide: side),
+                onMoreFans: () =>
+                    PkAudienceSheet.open(Get.find<PkV1Controller>()),
+                onClose: live.isHost.value ? null : live.leaveRoom,
+                onFollow: canFollow ? live.toggleFollowHost : null,
+              ),
             ),
           ),
         ),

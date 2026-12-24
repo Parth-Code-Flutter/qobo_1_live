@@ -239,6 +239,90 @@ void judge(String point, List<(String, bool)> checks) {
   );
 }
 
+/// Audience and top gifters the server sends for each team.
+Map<String, List<Json>> peopleIn(Json session) => {
+  for (final side in ['sideA', 'sideB'])
+    side: [
+      ...rowsIn(asMap(session[side])['audienceList']),
+      ...rowsIn(asMap(session[side])['audience_list']),
+      ...rowsIn(asMap(session[side])['topContributors']),
+      ...rowsIn(asMap(session[side])['top_contributors']),
+    ],
+};
+
+/// The gift part of each score message, as the app reads it.
+void checkGiftMessages(List<Listener> rooms) {
+  final gifts = [
+    for (final s in rooms)
+      for (final e in s.events)
+        if (e.$2.toLowerCase() == 'pk_score_update')
+          asMap(e.$3['lastGift'] ?? e.$3['last_gift']),
+  ];
+  if (gifts.isEmpty) {
+    report('Point 2 Gift details', 'NOT TESTED', 'No score message arrived.');
+    return;
+  }
+  final gift = gifts.lastWhere((g) => g.isNotEmpty, orElse: () => {});
+  judge('Point 2 Gift details in the message (lastGift)', [
+    if (gift.isEmpty)
+      ('lastGift is sent', false)
+    else ...[
+      ('gift_id', str(gift, ['gift_id', 'giftId']).isNotEmpty),
+      ('quantity', number(gift, ['quantity']) != null),
+      ('sender_id', str(gift, ['sender_id', 'senderId']).isNotEmpty),
+      ('sender_name', str(gift, ['sender_name', 'senderName']).isNotEmpty),
+      (
+        'which team got it',
+        str(gift, [
+          'receiver_room_id',
+          'receiverRoomId',
+          'targetSide',
+          'target_side',
+        ]).isNotEmpty,
+      ),
+    ],
+  ]);
+}
+
+Future<void> checkPeople(Map<String, List<Json>> people, String me) async {
+  const photo = ['avatarUrl', 'avatar_url', 'avatar', 'displayPicture'];
+  final all = [...people['sideA']!, ...people['sideB']!];
+  judge('Point 4 Audience of both teams', [
+    ('Team A has people', people['sideA']!.isNotEmpty),
+    ('Team B has people', people['sideB']!.isNotEmpty),
+    if (all.isNotEmpty) ...[
+      (
+        'everyone has an id and a name',
+        all.every(
+          (p) =>
+              str(p, ['userId', 'user_id', 'id']).isNotEmpty &&
+              str(p, ['displayName', 'display_name', 'name']).isNotEmpty,
+        ),
+      ),
+      (
+        'photos are sent (${all.where((p) => str(p, photo).isNotEmpty).length}'
+            ' of ${all.length} have one)',
+        all.any((p) => str(p, photo).isNotEmpty),
+      ),
+    ],
+  ]);
+  // Someone else's profile when possible: that is what the app asks for.
+  final ids = [
+    for (final p in all) str(p, ['userId', 'user_id', 'id']),
+    me,
+  ].where((id) => id.isNotEmpty).toList();
+  final id = ids.firstWhere((id) => id != me, orElse: () => me);
+  if (id.isEmpty) return;
+  final (code, json) = await read('/api/user/public/$id');
+  final data = asMap(json['data']);
+  final user = asMap(data['user']).isNotEmpty ? asMap(data['user']) : data;
+  judge('Point 4 Public profile', [
+    ('a viewer can read it (got $code)', code == 200),
+    ('name', str(user, ['name']).isNotEmpty),
+    ('displayPicture field', user.containsKey('displayPicture')),
+  ]);
+}
+
 Future<void> main() async {
   print('PK battle server check: $base\n');
   final me = await logIn();
@@ -246,7 +330,7 @@ Future<void> main() async {
   final found = await findBattle();
   if (found.isEmpty) {
     print('\nNo battle was visible to this viewer in 5 minutes.');
-    print('If a battle WAS running, that is a FAIL for R1.');
+    print('If a battle WAS running, that is a FAIL for point 3.');
     exit(1);
   }
 
@@ -269,6 +353,8 @@ Future<void> main() async {
   final session = asMap(sessionData['session']).isNotEmpty
       ? asMap(sessionData['session'])
       : sessionData;
+  // The latest copy is used for the audience check, after people have joined.
+  var people = peopleIn(session);
   final sessionOk =
       sessionCode == 200 && str(session, ['pkId', 'pk_id', 'id']) == id;
   final hosts = [
@@ -294,7 +380,20 @@ Future<void> main() async {
   (int, int)? previous, atCut;
   var rose = false, lateChange = false, sawEnd = false;
   final stop = DateTime.now().add(Duration(seconds: max(duration, 60) + 90));
+  var nextPeople = DateTime.now().add(const Duration(seconds: 8));
   while (DateTime.now().isBefore(stop)) {
+    if (sessionOk && DateTime.now().isAfter(nextPeople)) {
+      nextPeople = DateTime.now().add(const Duration(seconds: 15));
+      final (_, again) = await read('/api/v1/pk/$id');
+      final data = asMap(again['data']);
+      final nested = asMap(data['session']);
+      final now = peopleIn(nested.isNotEmpty ? nested : data);
+      for (final side in ['sideA', 'sideB']) {
+        if (now[side]!.length >= people[side]!.length) {
+          people[side] = now[side]!;
+        }
+      }
+    }
     final (code, b) = await activeFor(room1);
     if (code == 200 && b.isEmpty) {
       sawEnd = true;
@@ -328,7 +427,7 @@ Future<void> main() async {
       ? asMap(resultData['result'])
       : resultData;
 
-  judge('R1 Viewers can find and read the battle', [
+  judge('Point 3 Viewers can find and read the battle', [
     ('found from room 1', str(a1, ['battle_id', 'id', 'pkId']) == id),
     ('found from room 2', str(a2, ['battle_id', 'id', 'pkId']) == id),
     ('both host ids sent', hosts.length >= 2),
@@ -337,10 +436,10 @@ Future<void> main() async {
 
   final r1 = sockets[0], r2 = sockets[1];
   if (!r1.open_ && r1.events.isEmpty || !r2.open_ && r2.events.isEmpty) {
-    report('R2 Socket messages reach both rooms', 'NOT TESTED',
+    report('Point 2 Socket messages reach both rooms', 'NOT TESTED',
         'The socket did not stay connected.');
   } else {
-    judge('R2 Socket messages reach both rooms', [
+    judge('Point 2 Socket messages reach both rooms', [
       if (rose) ...[
         ('score message in room 1', r1.got('pk_score_update')),
         ('score message in room 2', r2.got('pk_score_update')),
@@ -349,29 +448,32 @@ Future<void> main() async {
       ('end message in room 2', r2.got('pk_completed') || r2.got('pk_result')),
     ]);
     if (!rose) {
-      report('R2 Score messages', 'NOT TESTED', 'No gift changed the score.');
+      report('Point 2 Score messages', 'NOT TESTED', 'No gift changed the score.');
     }
   }
 
-  report('R3 Gifts and single charging', 'NOT TESTED',
+  checkGiftMessages([r1, r2]);
+  await checkPeople(people, me);
+
+  report('Point 1 Gifts and single charging', 'NOT TESTED',
       'This tool never sends gifts. Score moved during the battle: '
           '${rose ? 'yes' : 'no'}. Check the viewer\'s coins by hand.');
 
   if (lateChange) {
-    report('R4 Late gifts do not count', 'FAIL      ',
+    report('Point 5 Late gifts do not count', 'FAIL      ',
         'The score changed in the last $lead seconds.');
   } else {
-    report('R4 Late gifts do not count', 'NOT TESTED',
+    report('Point 5 Late gifts do not count', 'NOT TESTED',
         'No score change was seen in the last $lead seconds, but the new app '
             'blocks gifts then. Ask the backend team to test it.');
   }
 
   if (duration == 0 || starts == null || ends == null) {
-    report('R5 Exact battle time', 'FAIL      ',
+    report('Extra: exact battle time', 'FAIL      ',
         'Duration, startsAt or endsAt is missing for a viewer.');
   } else {
     final span = ends.difference(starts).inSeconds;
-    judge('R5 Exact battle time (server says ${duration}s, was that picked?)', [
+    judge('Extra: exact battle time (server says ${duration}s, was that picked?)', [
       ('endsAt - startsAt is ${span}s', (span - duration).abs() <= 1),
       ('serverTime sent', date(session, ['serverTime', 'server_time']) != null),
     ]);
@@ -386,7 +488,7 @@ Future<void> main() async {
         if (e.$2.toLowerCase() == 'pk_completed') e.$3,
   ];
   if (resultCode != 200 || a == null || b == null) {
-    report('R6 Same result everywhere', 'FAIL      ',
+    report('Point 6 Same result everywhere', 'FAIL      ',
         'A viewer could not read the result (got $resultCode).');
   } else {
     final expected = a == b ? 'TIE' : (a > b ? 'A' : 'B');
@@ -397,7 +499,7 @@ Future<void> main() async {
             number(done.last, ['room1Score', 'room1_score']) ?? -1,
             number(done.last, ['room2Score', 'room2_score']) ?? -1,
           ]..sort());
-    judge('R6 Same result everywhere', [
+    judge('Point 6 Same result everywhere', [
       ('winnerSide "$side" matches $a - $b',
           side == expected || (expected == 'TIE' && side == 'DRAW')),
       if (end != null)
@@ -405,12 +507,12 @@ Future<void> main() async {
     ]);
   }
 
-  judge('R7 Finished battle closes', [
+  judge('Point 6 Finished battle closes', [
     ('it ended on the server', sawEnd || (c1 == 200 && after1.isEmpty)),
     ('room 1 is free', c1 == 200 && after1.isEmpty),
     ('room 2 is free', c2 == 200 && after2.isEmpty),
   ]);
-  report('R8 Both hosts\' video', 'NOT TESTED',
+  report('Extra: both hosts\' video', 'NOT TESTED',
       'Look at the viewer\'s phone: both hosts must be visible.');
 
   final file = File('output/pk_check_report.txt');

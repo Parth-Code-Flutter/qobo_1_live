@@ -99,7 +99,7 @@ void main() {
         });
         await tester.pump(const Duration(milliseconds: 300));
         expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
-        await tester.pump(const Duration(seconds: 8));
+        await tester.pump(const Duration(seconds: 11));
         await tester.pump(const Duration(milliseconds: 500));
         expect(PkLiveRoomBridge.isActive.value, isFalse);
         expect(live.isInRoomPkActive, isFalse);
