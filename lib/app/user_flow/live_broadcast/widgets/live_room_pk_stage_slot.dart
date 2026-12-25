@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
+import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
+import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 
 import '../controllers/live_broadcast_controller.dart';
 import 'in_room_pk_stage_overlay.dart';
@@ -97,7 +99,7 @@ class LiveRoomPkSidePanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 7),
                   SizedBox(
-                    height: 28,
+                    height: 36,
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
@@ -111,11 +113,16 @@ class LiveRoomPkSidePanel extends StatelessWidget {
                               children: [
                                 Expanded(
                                   flex: (split * 1000).round(),
-                                  child: _half(hasScore ? percentA : 0, true),
+                                  child: _half(
+                                    controller.coinsOf(PkBattleSide.a),
+                                    hasScore ? percentA : 0,
+                                    true,
+                                  ),
                                 ),
                                 Expanded(
                                   flex: 1000 - (split * 1000).round(),
                                   child: _half(
+                                    controller.coinsOf(PkBattleSide.b),
                                     hasScore ? 100 - percentA : 0,
                                     false,
                                   ),
@@ -200,8 +207,10 @@ class LiveRoomPkSidePanel extends StatelessWidget {
     ],
   );
 
-  Widget _half(int percent, bool isA) => Container(
-    height: 28,
+  /// Coins gifted to one team, with its share below.
+  Widget _half(int coins, int percent, bool isA) => Container(
+    height: 36,
+    padding: const EdgeInsets.symmetric(horizontal: 3),
     alignment: Alignment.center,
     decoration: BoxDecoration(
       gradient: LinearGradient(
@@ -210,15 +219,39 @@ class LiveRoomPkSidePanel extends StatelessWidget {
             : const [PkArenaColors.red, PkArenaColors.redDeep],
       ),
     ),
-    child: Text(
-      '$percent%',
-      maxLines: 1,
-      textScaler: TextScaler.noScaling,
-      style: const TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.w800,
-        fontSize: 13,
-        height: 1,
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppCoinIcon(size: 11),
+              const SizedBox(width: 2),
+              Text(
+                pkCompactNumber(coins),
+                textScaler: TextScaler.noScaling,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            '$percent%',
+            textScaler: TextScaler.noScaling,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+              fontSize: 10,
+              height: 1.2,
+            ),
+          ),
+        ],
       ),
     ),
   );

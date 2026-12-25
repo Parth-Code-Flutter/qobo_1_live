@@ -211,6 +211,70 @@ void main() {
       });
     });
 
+    testWidgets('the host passes a gift on, and it shows once over there', (
+      tester,
+    ) async {
+      await run(tester, () async {
+        // What a viewer's phone sends to its own room.
+        await live.announcePkGift(
+          const PkGiftEvent(
+            pkId: 'chat-pk',
+            targetSide: PkBattleSide.b,
+            giftId: 'rose',
+            giftName: 'Rose',
+            iconUrl: '',
+            animationUrl: '',
+            soundUrl: '',
+            quantity: 5,
+            pkPoints: 50,
+            senderId: 'viewer',
+            senderName: '',
+            senderAvatar: '',
+          ),
+          hostName: 'Neha',
+          hostId: 'host-2',
+        );
+        final amit = ZegoUser(_amit.replaceAll('-', ''), 'Amit');
+        final line = ZegoBroadcastMessageInfo(sent.single, 7, 7, amit);
+        live.receiveExpressLiveMessages([line]);
+        await tester.pump(const Duration(seconds: 1));
+        expect(toOtherRoom, isEmpty, reason: 'only the host passes it on');
+
+        live.isHost.value = true;
+        live.receiveExpressLiveMessages([
+          ZegoBroadcastMessageInfo(sent.single, 8, 8, amit),
+        ]);
+        await tester.pump(const Duration(seconds: 1));
+        live.isHost.value = false;
+        final gifts = [...toOtherRoom.where((p) => p['kind'] == 'pk_gift')];
+        expect(gifts, hasLength(3));
+        expect(gifts.first['host'], 'host-2');
+        expect(gifts.first['qty'], 5);
+
+        // The other room, where the older API calls that same host Team A.
+        pk.recentGiftsA.clear();
+        pk.recentGiftsB.clear();
+        final s = pk.session.value!;
+        pk.session.value = s.withSides(s.sideB, s.sideA);
+        await tester.pump(const Duration(seconds: 6));
+        final before = live.chatMessages.length;
+        for (final p in gifts) {
+          live.receiveExpressStreamData(
+            utf8.encode(
+              jsonEncode({...p, 'room': 'ls_room_2', 'from': 'riya', 'name': 'Riya'}),
+            ),
+          );
+        }
+        expect(pk.recentGiftsA.single.senderName, 'Riya');
+        expect(pk.recentGiftsA.single.quantity, 5);
+        expect(pk.recentGiftsA.single.pkPoints, 50);
+        expect(pk.recentGiftsB, isEmpty);
+        expect(live.chatMessages.length, before + 1);
+        expect(live.chatMessages.last['message'], '🎁 sent Rose x5 to Neha');
+        await tester.pump(const Duration(seconds: 6));
+      });
+    });
+
     testWidgets('a refused message is given back, not shown as sent', (
       tester,
     ) async {
@@ -278,60 +342,129 @@ void main() {
     });
   });
 
-  for (final (count, more) in [(5, null), (30, '+')]) {
-    testWidgets('$count viewers: the row fills, then offers the rest', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final pk = PkV1Controller()..loadUiPreview();
-      pk.sideATopContributors.clear();
-      pk.sideBTopContributors.clear();
-      pk.sideBAudience.clear();
-      pk.sideAAudience.assignAll([
-        for (var i = 0; i < count; i++)
-          PkAudienceMember(
-            userId: 'fan$i',
-            displayName: 'Fan $i',
-            avatarUrl: '',
-          ),
-      ]);
-      await tester.pumpWidget(
-        GetMaterialApp(
-          home: Scaffold(
-            body: InRoomPkStageOverlay(
-              controller: pk,
-              compact: false,
-              maxHeight: 560,
-              actions: PkStageActions(
-                onMoreFans: () => PkAudienceSheet.open(pk),
-              ),
-            ),
+  Future<PkV1Controller> showStage(
+    WidgetTester tester, {
+    int teamA = 0,
+    int teamB = 0,
+  }) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    List<PkAudienceMember> fans(String team, int count) => [
+      for (var i = 0; i < count; i++)
+        PkAudienceMember(
+          userId: '$team$i',
+          displayName: '$team Fan $i',
+          avatarUrl: '',
+        ),
+    ];
+    final pk = PkV1Controller()..loadUiPreview();
+    pk.sideATopContributors.clear();
+    pk.sideBTopContributors.clear();
+    pk.sideAAudience.assignAll(fans('A', teamA));
+    pk.sideBAudience.assignAll(fans('B', teamB));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: Scaffold(
+          body: InRoomPkStageOverlay(
+            controller: pk,
+            compact: false,
+            maxHeight: 560,
+            actions: PkStageActions(onMoreFans: () => PkAudienceSheet.open(pk)),
           ),
         ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    return pk;
+  }
+
+  Future<void> close(WidgetTester tester, PkV1Controller pk) async {
+    pk.clearEmbeddedBattle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+  }
+
+  testWidgets('Team A viewers are on the left, Team B on the right', (
+    tester,
+  ) async {
+    final pk = await showStage(tester, teamA: 3, teamB: 30);
+    final a = find.bySemanticsLabel('Team A audience, 3');
+    final b = find.bySemanticsLabel('Team B audience, 30');
+    expect(tester.getRect(a).right, lessThan(195));
+    expect(tester.getRect(b).left, greaterThan(195));
+    // Three fit on their side; thirty offer the rest.
+    final more = find.textContaining(RegExp(r'^\+\d+$'));
+    expect(more, findsOneWidget);
+    final shown = 30 - int.parse(tester.widget<Text>(more).data!.substring(1));
+    expect(shown, greaterThanOrEqualTo(3));
+
+    await tester.tap(b);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Live audience (33)'), findsOneWidget);
+    expect(tester.getCenter(find.text('A Fan 0')).dx, lessThan(195));
+    expect(tester.getCenter(find.text('B Fan 0')).dx, greaterThan(195));
+    expect(tester.takeException(), isNull);
+    await close(tester, pk);
+  });
+
+  testWidgets('a team without viewers says so on its own side', (tester) async {
+    final pk = await showStage(tester, teamA: 2);
+    expect(tester.getCenter(find.text('No viewers yet')).dx, greaterThan(195));
+    await close(tester, pk);
+  });
+
+  for (final (host, room, side) in [
+    ('host-1', 'room-1', PkBattleSide.a),
+    ('host-2', 'room-2', PkBattleSide.b),
+  ]) {
+    test('a viewer in $room is on team ${side.name}, whatever the server says', () {
+      final pk = PkV1Controller()..selfUserId = 'viewer';
+      pk.bindLiveRoomContext(roomId: room, name: '', hostId: host);
+      // The wrong team on purpose.
+      pk.session.value = _twoRooms(
+        side == PkBattleSide.a ? PkBattleSide.b : PkBattleSide.a,
       );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.takeException(), isNull);
-      final button = find.textContaining('More >');
-      if (more == null) {
-        expect(button, findsNothing);
-      } else {
-        final hidden = int.parse(
-          RegExp(
-            r'\+(\d+)',
-          ).firstMatch(tester.widget<Text>(button).data!)!.group(1)!,
-        );
-        expect(count - hidden, greaterThanOrEqualTo(5));
-        await tester.tap(button);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('Live audience (30)'), findsOneWidget);
-        expect(find.text('Fan 0'), findsOneWidget);
-      }
-      pk.clearEmbeddedBattle();
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 5));
+      expect(pk.defaultGiftSide, side);
     });
   }
+
+  test('coins move with the score, unless the server counts them apart', () {
+    final pk = PkV1Controller()..session.value = _twoRooms(PkBattleSide.none);
+    pk.scoreA.value = 150;
+    expect(pk.coinsOf(PkBattleSide.a), 150, reason: 'no coins from the server');
+    pk.sideADiamonds.value = 90;
+    expect(pk.coinsOf(PkBattleSide.a), 90, reason: 'the server knows better');
+    expect(pk.coinsOf(PkBattleSide.b), 0);
+  });
+
+  test('a gift with only a price still scores its price', () {
+    final gift = PkGiftCatalogItem.fromJson({'id': 'r', 'price': 10});
+    expect(gift.points, 10);
+  });
+}
+
+PkSession _twoRooms(PkBattleSide currentUserSide) {
+  PkSideInfo side(int n) => PkSideInfo(
+    hostId: 'host-$n',
+    displayName: 'Host $n',
+    avatarUrl: '',
+    roomId: 'room-$n',
+    score: 0,
+  );
+  return PkSession(
+    pkId: 'two-rooms',
+    status: PkSessionStatus.battleActive,
+    mode: 'ONE_VS_ONE',
+    durationSec: 120,
+    remainingSec: 100,
+    startsAt: null,
+    endsAt: null,
+    serverTime: null,
+    currentUserSide: currentUserSide,
+    sideA: side(1),
+    sideB: side(2),
+  );
 }

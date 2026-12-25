@@ -307,6 +307,7 @@ class PkV1Controller extends GetxController {
     _hostLookupDone = false;
     _pendingA = 0;
     _pendingB = 0;
+    _coinsAreScore.clear();
     _roomAudience = const [];
     _longestRemaining = 0;
     _startingTicks = 0;
@@ -1143,8 +1144,12 @@ class PkV1Controller extends GetxController {
     }
     final coinsA = s.sideA.earnings > 0 ? s.sideA.earnings : s.sideA.diamonds;
     final coinsB = s.sideB.earnings > 0 ? s.sideB.earnings : s.sideB.diamonds;
-    if (!sameBattle || coinsA > 0) sideADiamonds.value = coinsA;
-    if (!sameBattle || coinsB > 0) sideBDiamonds.value = coinsB;
+    if (!sameBattle) {
+      sideADiamonds.value = 0;
+      sideBDiamonds.value = 0;
+    }
+    _setCoins(PkBattleSide.a, coinsA, score: s.sideA.score);
+    _setCoins(PkBattleSide.b, coinsB, score: s.sideB.score);
     machineState.value = s.status.name;
     outgoingInvitation.value = null;
     _applyAudiencesFromSession(s, keepWhenEmpty: sameBattle);
@@ -1290,6 +1295,31 @@ class PkV1Controller extends GetxController {
       _pendingB = 0;
     }
     shown.value = fromServer;
+  }
+
+  /// Whether a side's coins and score are the same number on this server.
+  final _coinsAreScore = <PkBattleSide, bool>{};
+
+  /// Applies a host's coins from the server. Like the score they only grow, so
+  /// an older reply never takes coins back.
+  void _setCoins(PkBattleSide side, int coins, {int? score}) {
+    if (coins <= 0) return;
+    final shown = side == PkBattleSide.b ? sideBDiamonds : sideADiamonds;
+    if (score != null) _coinsAreScore[side] = coins == score;
+    if (coins > shown.value) shown.value = coins;
+  }
+
+  /// Coins gifted to [side] in this battle.
+  ///
+  /// Score messages carry no coins, so the number stood still until the next
+  /// refresh, and at 0 on the older API. The score is the coins gifted, unless
+  /// the server has sent a different amount.
+  int coinsOf(PkBattleSide side) {
+    final isB = side == PkBattleSide.b;
+    final coins = (isB ? sideBDiamonds : sideADiamonds).value;
+    final score = (isB ? scoreB : scoreA).value;
+    if (coins > 0 && !(_coinsAreScore[side] ?? false)) return coins;
+    return math.max(coins, score);
   }
 
   bool _isRunning(PkSessionStatus status) =>
@@ -1751,16 +1781,28 @@ class PkV1Controller extends GetxController {
   bool get isSelfSideA {
     final s = session.value;
     if (s == null) return true;
-    if (s.currentUserSide == PkBattleSide.a) return true;
-    if (s.currentUserSide == PkBattleSide.b) return false;
     if (_idsMatch(s.sideA.hostId, selfUserId)) return true;
     if (_idsMatch(s.sideB.hostId, selfUserId)) return false;
     // A viewer is on the side of the room they are watching from.
     if (_idsMatch(s.sideA.hostId, roomHostId)) return true;
     if (_idsMatch(s.sideB.hostId, roomHostId)) return false;
     final room = selfRoomId.trim();
-    if (room.isNotEmpty && s.sideB.roomId.trim() == room) return false;
-    return true;
+    if (room.isNotEmpty) {
+      if (s.sideA.roomId.trim() == room) return true;
+      if (s.sideB.roomId.trim() == room) return false;
+    }
+    // Last, because for a viewer it can name the wrong team.
+    return s.currentUserSide != PkBattleSide.b;
+  }
+
+  /// The side [hostId], or the host of [roomId], is on here. The older API calls each room's own host
+  /// Team A, so "A" from the other room can be "B" on this phone.
+  PkBattleSide sideOfHost(String hostId, {String roomId = ''}) {
+    final s = session.value;
+    if (s == null) return PkBattleSide.none;
+    if (_idsMatch(hostId, s.sideA.hostId)) return PkBattleSide.a;
+    if (_idsMatch(hostId, s.sideB.hostId)) return PkBattleSide.b;
+    return _sideOfRoom(roomId);
   }
 
   bool get isSelfHost {
@@ -1876,7 +1918,7 @@ class PkV1Controller extends GetxController {
         animationUrl: gift.animationUrl,
         soundUrl: gift.soundUrl,
         quantity: count,
-        pkPoints: math.max(0, gift.pkPointValue) * count,
+        pkPoints: gift.points * count,
         senderId: selfUserId,
         senderName: myName.isEmpty ? 'You' : myName,
         senderAvatar: (_session.displayPictureUrl ?? '').trim(),
@@ -1895,8 +1937,8 @@ class PkV1Controller extends GetxController {
       replyHasScore = (side == PkBattleSide.b ? res.scoreB : res.scoreA) > 0;
       _raiseScore(PkBattleSide.a, res.scoreA);
       _raiseScore(PkBattleSide.b, res.scoreB);
-      if (res.hostADiamonds > 0) sideADiamonds.value = res.hostADiamonds;
-      if (res.hostBDiamonds > 0) sideBDiamonds.value = res.hostBDiamonds;
+      _setCoins(PkBattleSide.a, res.hostADiamonds);
+      _setCoins(PkBattleSide.b, res.hostBDiamonds);
       if (res.topContributorsA.isNotEmpty) {
         sideATopContributors
             .assignAll(_filterAudienceMembers(res.topContributorsA));
@@ -1909,7 +1951,7 @@ class PkV1Controller extends GetxController {
     // No score in the reply: move the bar now, the server's next score replaces
     // these points.
     if (!replyHasScore) {
-      final points = math.max(0, gift.pkPointValue) * count;
+      final points = gift.points * count;
       if (side == PkBattleSide.b) {
         _pendingB += points;
         scoreB.value += points;
@@ -1940,12 +1982,13 @@ class PkV1Controller extends GetxController {
           animationUrl: gift.animationUrl,
           soundUrl: gift.soundUrl,
           quantity: count,
-          pkPoints: math.max(0, gift.pkPointValue) * count,
+          pkPoints: gift.points * count,
           senderId: selfUserId,
           senderName: '',
           senderAvatar: '',
         ),
         hostName: (side == PkBattleSide.b ? s.sideB : s.sideA).displayName,
+        hostId: (side == PkBattleSide.b ? s.sideB : s.sideA).hostId,
       ),
     );
   }
@@ -2027,7 +2070,14 @@ class PkV1Controller extends GetxController {
       final recent = event.targetSide == PkBattleSide.b
           ? recentGiftsB
           : recentGiftsA;
-      recent.insert(0, event);
+      // Repeats of one gift add up in one row, so its count and coins are right.
+      final i = recent.indexWhere(
+        (g) =>
+            g.giftId == event.giftId &&
+            (_idsMatch(g.senderId, event.senderId) ||
+                g.senderId == event.senderId),
+      );
+      recent.insert(0, i < 0 ? event : event.plus(recent.removeAt(i)));
       if (recent.length > 2) recent.removeRange(2, recent.length);
     }
     _bumpTopGifter(
@@ -2079,7 +2129,7 @@ class PkV1Controller extends GetxController {
       quantity: e.quantity,
       pkPoints: e.pkPoints > 0
           ? e.pkPoints
-          : math.max(0, gift.pkPointValue) * math.max(1, e.quantity),
+          : gift.points * math.max(1, e.quantity),
       senderId: e.senderId,
       senderName: e.senderName,
       senderAvatar: e.senderAvatar,
@@ -2732,7 +2782,7 @@ class PkV1Controller extends GetxController {
     );
     if (diamondsA > 0) {
       final deltaA = diamondsA - sideADiamonds.value;
-      sideADiamonds.value = diamondsA;
+      _setCoins(PkBattleSide.a, diamondsA);
       if (deltaA > 0 &&
           (data['lastGift'] == null &&
               data['last_gift'] == null &&
@@ -2742,7 +2792,7 @@ class PkV1Controller extends GetxController {
     }
     if (diamondsB > 0) {
       final deltaB = diamondsB - sideBDiamonds.value;
-      sideBDiamonds.value = diamondsB;
+      _setCoins(PkBattleSide.b, diamondsB);
       if (deltaB > 0 &&
           (data['lastGift'] == null &&
               data['last_gift'] == null &&

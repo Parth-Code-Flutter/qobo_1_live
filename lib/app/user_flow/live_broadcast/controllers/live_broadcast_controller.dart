@@ -3384,6 +3384,30 @@ class LiveBroadcastController extends GetxController {
     );
   }
 
+  /// Hosts only: shows a gift sent in this room to the other team as well.
+  void _relayPkGift(PkGiftEvent gift, String text) {
+    if (!isHost.value || _runningPkId.isEmpty) return;
+    final s = Get.find<PkV1Controller>().session.value!;
+    final target = gift.targetSide == PkBattleSide.b ? s.sideB : s.sideA;
+    _pkChatRelay.relay(
+      pkId: gift.pkId,
+      roomId: _pkChatRoomId,
+      name: gift.senderName,
+      text: text,
+      gift: (
+        hostId: target.hostId,
+        hostRoomId: target.roomId,
+        giftId: gift.giftId,
+        animationUrl: gift.animationUrl,
+        soundUrl: gift.soundUrl,
+        quantity: gift.quantity,
+        points: gift.pkPoints,
+        senderId: gift.senderId,
+        senderAvatar: gift.senderAvatar,
+      ),
+    );
+  }
+
   /// Data attached to a played live stream.
   void receiveExpressStreamData(List<int> data) {
     try {
@@ -3407,13 +3431,32 @@ class LiveBroadcastController extends GetxController {
       'message': line.text,
       'translation': '',
       'isTranslated': false,
-      'isSystem': false,
+      'isSystem': line.gift != null,
     };
     if (!isLiveStreamingSession) {
       // Zego sends the whole list on every message; keep the place of this one.
       _pkPeerLines.add((chatMessages.length - _pkPeerLines.length, row));
     }
     chatMessages.add(row);
+    final gift = line.gift;
+    if (gift == null) return;
+    final pk = Get.find<PkV1Controller>();
+    pk.onRoomChatGift(
+      PkGiftEvent(
+        pkId: _runningPkId,
+        targetSide: pk.sideOfHost(gift.hostId, roomId: gift.hostRoomId),
+        giftId: gift.giftId,
+        giftName: 'Gift',
+        iconUrl: '',
+        animationUrl: gift.animationUrl,
+        soundUrl: gift.soundUrl,
+        quantity: gift.quantity,
+        pkPoints: gift.points,
+        senderId: gift.senderId,
+        senderName: line.name,
+        senderAvatar: gift.senderAvatar,
+      ),
+    );
   }
 
   /// Audio rooms show no camera of the other host, so nothing played that
@@ -3599,7 +3642,11 @@ class LiveBroadcastController extends GetxController {
 
   /// Tells the room about a PK gift: a chat line for everyone, and the gift
   /// itself on phones that miss the server's PK event.
-  Future<void> announcePkGift(PkGiftEvent gift, {String hostName = ''}) async {
+  Future<void> announcePkGift(
+    PkGiftEvent gift, {
+    String hostName = '',
+    String hostId = '',
+  }) async {
     unawaited(loadWalletBalance());
     final count = gift.quantity > 1 ? ' x${gift.quantity}' : '';
     final to = hostName.trim().isEmpty ? '' : ' to ${hostName.trim()}';
@@ -3615,7 +3662,7 @@ class LiveBroadcastController extends GetxController {
       hitId:
           'pk~${gift.pkId}~${pkSideToApi(gift.targetSide)}~'
           '${gift.quantity}~${gift.pkPoints}~'
-          '${DateTime.now().millisecondsSinceEpoch}',
+          '${DateTime.now().millisecondsSinceEpoch}~$hostId',
       // The server already counted it. Peers must not add earnings again.
       displayOnly: true,
     );
@@ -3654,22 +3701,24 @@ class LiveBroadcastController extends GetxController {
           r'\[\[giftId:([^\]]*)\]\]',
         ).firstMatch(event.message)?.group(1) ??
         '';
-    pk.onRoomChatGift(
-      PkGiftEvent(
-        pkId: hit[0],
-        targetSide: pkSideFromRaw(hit[1]),
-        giftId: giftId,
-        giftName: 'Gift',
-        iconUrl: '',
-        animationUrl: parseGiftAnimUrl(event.message) ?? '',
-        soundUrl: parseGiftSoundUrl(event.message) ?? '',
-        quantity: int.tryParse(hit[2]) ?? 1,
-        pkPoints: int.tryParse(hit[3]) ?? 0,
-        senderId: senderId,
-        senderName: row?['name']?.toString() ?? 'Viewer',
-        senderAvatar: row?['avatarUrl']?.toString() ?? '',
-      ),
+    var side = pk.sideOfHost(hit.length > 5 ? hit[5] : '');
+    if (side == PkBattleSide.none) side = pkSideFromRaw(hit[1]);
+    final gift = PkGiftEvent(
+      pkId: hit[0],
+      targetSide: side,
+      giftId: giftId,
+      giftName: 'Gift',
+      iconUrl: '',
+      animationUrl: parseGiftAnimUrl(event.message) ?? '',
+      soundUrl: parseGiftSoundUrl(event.message) ?? '',
+      quantity: int.tryParse(hit[2]) ?? 1,
+      pkPoints: int.tryParse(hit[3]) ?? 0,
+      senderId: senderId,
+      senderName: row?['name']?.toString() ?? 'Viewer',
+      senderAvatar: row?['avatarUrl']?.toString() ?? '',
     );
+    pk.onRoomChatGift(gift);
+    _relayPkGift(gift, stripGiftAnimMarker(event.message));
     return true;
   }
 

@@ -4,6 +4,8 @@
 /// tolerance) so the UI never crashes on a slightly different backend shape.
 library;
 
+import 'dart:math' as math;
+
 /// Which side of the PK a host / gift belongs to.
 enum PkBattleSide { a, b, tie, none }
 
@@ -680,6 +682,23 @@ class PkGiftEvent {
   final String senderName;
   final String senderAvatar;
 
+  /// This gift with an [earlier] one of the same kind and sender counted in.
+  PkGiftEvent plus(PkGiftEvent earlier) => PkGiftEvent(
+    eventId: eventId,
+    pkId: pkId,
+    targetSide: targetSide,
+    giftId: giftId,
+    giftName: giftName,
+    iconUrl: iconUrl,
+    animationUrl: animationUrl,
+    soundUrl: soundUrl,
+    quantity: math.max(1, quantity) + math.max(1, earlier.quantity),
+    pkPoints: pkPoints + earlier.pkPoints,
+    senderId: senderId,
+    senderName: senderName.isEmpty ? earlier.senderName : senderName,
+    senderAvatar: senderAvatar.isEmpty ? earlier.senderAvatar : senderAvatar,
+  );
+
   factory PkGiftEvent.fromJson(Map<String, dynamic> j) {
     final gift = _asMap(j['gift']);
     final sender = _asMap(j['sender']);
@@ -751,6 +770,10 @@ class PkGiftCatalogItem {
   final String soundUrl;
   final int coinCost;
   final int pkPointValue;
+
+  /// Battle points of one gift. The room catalog sends only the price, which is
+  /// what the server scores.
+  int get points => pkPointValue > 0 ? pkPointValue : math.max(0, coinCost);
 
   factory PkGiftCatalogItem.fromJson(Map<String, dynamic> j) {
     return PkGiftCatalogItem(

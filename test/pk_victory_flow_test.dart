@@ -79,7 +79,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(Get.isDialogOpen, isNot(true));
       expect(find.text('Ananya'), findsOneWidget);
-      expect(find.text('900'), findsOneWidget);
+      expect(find.text('900'), findsNWidgets(2));
       expect(find.text('Close PK'), findsOneWidget);
       expect(tester.getCenter(find.text('WINNER')).dx, lessThan(195));
 

@@ -127,8 +127,8 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
             _TopRow(
               sideA: sideA,
               sideB: sideB,
-              coinsA: _coins(controller.sideADiamonds.value, sideA),
-              coinsB: _coins(controller.sideBDiamonds.value, sideB),
+              coinsA: controller.coinsOf(PkBattleSide.a),
+              coinsB: controller.coinsOf(PkBattleSide.b),
               keyA: controller.hostACoinFlyKey,
               keyB: controller.hostBCoinFlyKey,
               compact: compact,
@@ -276,7 +276,7 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                               child: _WinnerCrown(
                                 key: ValueKey(winner),
                                 motion: _motion,
-                                height: (h * 0.13).clamp(28.0, 48.0),
+                                height: (h * 0.18).clamp(38.0, 68.0),
                               ),
                             ),
                           ),
@@ -347,11 +347,6 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
         ),
       ),
     );
-  }
-
-  static int _coins(int live, PkSideInfo side) {
-    if (live > 0) return live;
-    return side.earnings > 0 ? side.earnings : side.diamonds;
   }
 }
 
@@ -1269,6 +1264,7 @@ class _GiftRow extends StatelessWidget {
       avatarUrl = gift.senderAvatar,
       detail = gift.giftName.isEmpty ? 'Gift' : gift.giftName,
       icon = gift.iconUrl.isEmpty ? '🎁' : gift.iconUrl,
+      coins = gift.pkPoints,
       trailing = 'x${math.max(1, gift.quantity)}';
 
   _GiftRow.fan({super.key, required PkAudienceMember fan, required this.isA})
@@ -1276,6 +1272,7 @@ class _GiftRow extends StatelessWidget {
       avatarUrl = fan.avatarUrl,
       detail = 'Top fan',
       icon = null,
+      coins = 0,
       trailing = fan.points > 0 ? pkCompactNumber(fan.points) : '';
 
   final bool isA;
@@ -1283,6 +1280,9 @@ class _GiftRow extends StatelessWidget {
   final String avatarUrl;
   final String detail;
   final String? icon;
+
+  /// Coins this gift is worth, 0 to leave it out.
+  final int coins;
   final String trailing;
 
   @override
@@ -1323,7 +1323,18 @@ class _GiftRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _line(name, FontWeight.w700),
-                  _line(detail, FontWeight.w400),
+                  if (coins <= 0)
+                    _line(detail, FontWeight.w400)
+                  else
+                    Row(
+                      children: [
+                        Flexible(child: _line(detail, FontWeight.w400)),
+                        const SizedBox(width: 3),
+                        const AppCoinIcon(size: 9),
+                        const SizedBox(width: 1),
+                        _line(pkCompactNumber(coins), FontWeight.w700),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -1369,188 +1380,200 @@ class _GiftRow extends StatelessWidget {
 // Audience strip
 // ---------------------------------------------------------------------------
 
+/// Each team's audience on its own side: Team A left, Team B right.
 class _AudienceStrip extends StatelessWidget {
   const _AudienceStrip({required this.people, this.onMore});
 
-  /// Gifters first, biggest first; the first gifter wears the crown.
+  /// Gifters first, biggest first; each team's first gifter wears a crown.
   final List<PkPerson> people;
   final VoidCallback? onMore;
 
-  static const _slot = 38.0;
-
   @override
   Widget build(BuildContext context) {
-    final crowned = people.isNotEmpty && people.first.member.points > 0
-        ? people.first.member.userId
-        : '';
-    return Container(
-      height: 46,
-      margin: const EdgeInsets.symmetric(horizontal: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: const Color(0x99120830),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Row(
-        children: [
-          Container(
-            constraints: const BoxConstraints(maxWidth: 92),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              color: _panel,
-              border: Border.all(color: const Color(0x668E6BFF)),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.visibility_rounded,
-                        size: 14,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        pkCompactNumber(people.length),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                          height: 1.2,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Text(
-                    'Live Audience',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 9.5,
-                      height: 1.3,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                // Fill the row, and give up a place for "More" only when
-                // someone would be left out.
-                final all = (box.maxWidth / _slot).floor();
-                final fits = people.length <= all;
-                final shown = fits
-                    ? people.length
-                    : ((box.maxWidth - _moreWidth) / _slot).floor().clamp(
-                        0,
-                        people.length,
-                      );
-                return Row(
-                  children: [
-                    for (final p in people.take(shown))
-                      _face(p.member, p.member.userId == crowned),
-                    if (people.isEmpty)
-                      const Expanded(
-                        child: Text(
-                          'Waiting for viewers…',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: Colors.white60, fontSize: 11),
-                        ),
-                      ),
-                    if (!fits) ...[
-                      const Spacer(),
-                      _moreButton(people.length - shown),
-                    ],
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static const _moreWidth = 58.0;
-
-  Widget _face(PkAudienceMember m, bool crowned) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onMore,
+    List<PkAudienceMember> team(PkBattleSide side) => [
+      for (final p in people)
+        if (p.side == side) p.member,
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       child: SizedBox(
-        width: _slot,
-        child: Stack(
-          clipBehavior: Clip.none,
-          alignment: Alignment.center,
+        height: 46,
+        child: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(1.6),
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [PkArenaColors.gold, Color(0xFFFF6AC1)],
-                ),
-              ),
-              child: AppUserAvatar(
-                name: m.displayName,
-                imageUrl: m.avatarUrl,
-                size: 31,
-                showFrame: false,
+            Expanded(
+              child: _TeamAudience(
+                members: team(PkBattleSide.a),
+                isA: true,
+                onTap: onMore,
               ),
             ),
-            if (crowned)
-              const Positioned(
-                top: -9,
-                child: CustomPaint(
-                  size: Size(20, 15),
-                  painter: PkCrownPainter(),
-                ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _TeamAudience(
+                members: team(PkBattleSide.b),
+                isA: false,
+                onTap: onMore,
               ),
+            ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _moreButton(int hidden) {
-    return SizedBox(
-      width: _moreWidth,
-      child: Material(
-        color: const Color(0xFF7A2BF5),
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onMore,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                '+${pkCompactNumber(hidden)}\nMore >',
-                textAlign: TextAlign.center,
-                textScaler: TextScaler.noScaling,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 11,
-                  height: 1.2,
+/// One team's viewers, from the outer screen edge inwards.
+class _TeamAudience extends StatelessWidget {
+  const _TeamAudience({required this.members, required this.isA, this.onTap});
+
+  final List<PkAudienceMember> members;
+  final bool isA;
+  final VoidCallback? onTap;
+
+  static const _slot = 34.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isA ? PkArenaColors.sideA : PkArenaColors.sideB;
+    final direction = isA ? TextDirection.ltr : TextDirection.rtl;
+    return Semantics(
+      button: onTap != null,
+      label: 'Team ${isA ? 'A' : 'B'} audience, ${members.length}',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            gradient: LinearGradient(
+              begin: isA ? Alignment.centerLeft : Alignment.centerRight,
+              end: isA ? Alignment.centerRight : Alignment.centerLeft,
+              colors: [accent.withValues(alpha: 0.45), const Color(0x99120830)],
+            ),
+            border: Border.all(color: accent.withValues(alpha: 0.7)),
+          ),
+          child: Row(
+            textDirection: direction,
+            children: [
+              _count(),
+              const SizedBox(width: 5),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    // The last place becomes "+N" only when someone would be
+                    // left out.
+                    final places = (box.maxWidth / _slot).floor();
+                    final fits = members.length <= places;
+                    final shown = fits
+                        ? members.length
+                        : (places - 1).clamp(0, members.length);
+                    if (members.isEmpty) {
+                      return Text(
+                        'No viewers yet',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: isA ? TextAlign.left : TextAlign.right,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      );
+                    }
+                    return Row(
+                      textDirection: direction,
+                      children: [
+                        for (final (i, m) in members.take(shown).indexed)
+                          _face(m, accent, crowned: i == 0 && m.points > 0),
+                        if (!fits) _more(members.length - shown),
+                      ],
+                    );
+                  },
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _count() => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      const Icon(Icons.visibility_rounded, size: 14, color: Colors.white),
+      Text(
+        pkCompactNumber(members.length),
+        textScaler: TextScaler.noScaling,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          fontSize: 12,
+          height: 1.25,
+        ),
+      ),
+    ],
+  );
+
+  Widget _face(PkAudienceMember m, Color accent, {required bool crowned}) {
+    return SizedBox(
+      width: _slot,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(1.6),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(colors: [PkArenaColors.gold, accent]),
+            ),
+            child: AppUserAvatar(
+              name: m.displayName,
+              imageUrl: m.avatarUrl,
+              size: 28,
+              showFrame: false,
+            ),
+          ),
+          if (crowned)
+            const Positioned(
+              top: -9,
+              child: CustomPaint(size: Size(19, 14), painter: PkCrownPainter()),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _more(int hidden) => SizedBox(
+    width: _slot,
+    child: Center(
+      child: Container(
+        width: 31,
+        height: 31,
+        padding: const EdgeInsets.all(3),
+        alignment: Alignment.center,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Color(0xFF7A2BF5),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            '+${pkCompactNumber(hidden)}',
+            textScaler: TextScaler.noScaling,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              fontSize: 12,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 String pkCompactNumber(int value) {

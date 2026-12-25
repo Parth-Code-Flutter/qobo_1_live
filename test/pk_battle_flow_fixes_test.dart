@@ -268,7 +268,8 @@ void main() {
       expect(repo.gifts.length, 2);
       expect(repo.gifts.first['side'], 'A');
       expect(pk.scoreA.value, 910);
-      expect(pk.recentGiftsA.length, 2, reason: 'the second Rose shows too');
+      expect(pk.recentGiftsA.single.quantity, 2, reason: 'both Roses count');
+      expect(pk.recentGiftsA.single.pkPoints, 20);
       expect(pk.sideATopContributors.single.points, 20);
       expect(economy.roomGifts, isEmpty);
       await stop(tester);

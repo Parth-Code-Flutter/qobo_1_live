@@ -180,6 +180,8 @@ class CoinFlyOverlay {
           flyVisual: flyVisual,
           centerGiftFlight: centerGiftFlight,
           onCompleted: () {
+            // Dismissed in the same frame it finished: already removed.
+            if (completer.isCompleted) return;
             entry.remove();
             if (_entry == entry) _entry = null;
             if (!completer.isCompleted) completer.complete();
