@@ -52,6 +52,7 @@ class LiveRoomPkStageSlot extends StatelessWidget {
                     PkAudienceSheet.open(Get.find<PkV1Controller>()),
                 onClose: live.isHost.value ? null : live.leaveRoom,
                 onFollow: canFollow ? live.toggleFollowHost : null,
+                onEarnings: live.openSessionEarningsDialog,
               ),
             ),
           ),

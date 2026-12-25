@@ -65,6 +65,7 @@ class AudioRoomStageOverlay extends GetView<LiveBroadcastController> {
         ? null
         : (side) => controller.openGiftsSheet(pkGiftSide: side),
     onMoreFans: () => PkAudienceSheet.open(Get.find<PkV1Controller>()),
+    onEarnings: controller.openSessionEarningsDialog,
   );
 
   @override

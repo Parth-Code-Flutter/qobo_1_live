@@ -21,12 +21,16 @@ class PkStageActions {
     this.onMoreFans,
     this.onClose,
     this.onFollow,
+    this.onEarnings,
   });
 
   final void Function(PkBattleSide? side)? onGift;
   final VoidCallback? onMoreFans;
   final VoidCallback? onClose;
   final VoidCallback? onFollow;
+
+  /// Opens earnings and withdraw. Hosts only, from their own pill.
+  final VoidCallback? onEarnings;
 }
 
 /// In-room PK Battle stage (host + audience).
@@ -134,6 +138,12 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
               onClosePk: finished ? controller.clearEmbeddedBattle : null,
               onFollow: isHost ? null : actions.onFollow,
               onClose: isHost ? null : actions.onClose,
+              onEarningsA: isHost && controller.isSelfSideA
+                  ? actions.onEarnings
+                  : null,
+              onEarningsB: isHost && !controller.isSelfSideA
+                  ? actions.onEarnings
+                  : null,
             ),
             const SizedBox(height: 6),
             _PowerBar(
@@ -365,6 +375,8 @@ class _TopRow extends StatelessWidget {
     this.onClosePk,
     this.onFollow,
     this.onClose,
+    this.onEarningsA,
+    this.onEarningsB,
   });
 
   final PkSideInfo sideA;
@@ -380,6 +392,8 @@ class _TopRow extends StatelessWidget {
   final VoidCallback? onClosePk;
   final VoidCallback? onFollow;
   final VoidCallback? onClose;
+  final VoidCallback? onEarningsA;
+  final VoidCallback? onEarningsB;
 
   @override
   Widget build(BuildContext context) {
@@ -395,6 +409,7 @@ class _TopRow extends StatelessWidget {
                 coins: coinsA,
                 coinFlyKey: keyA,
                 accent: PkArenaColors.sideA,
+                onTap: onEarningsA,
               ),
             ),
             const SizedBox(width: 5),
@@ -411,6 +426,7 @@ class _TopRow extends StatelessWidget {
                 coins: coinsB,
                 coinFlyKey: keyB,
                 accent: PkArenaColors.sideB,
+                onTap: onEarningsB,
               ),
             ),
             if (onClose != null)
@@ -438,19 +454,21 @@ class _HostPill extends StatelessWidget {
     required this.coins,
     required this.coinFlyKey,
     required this.accent,
+    this.onTap,
   });
 
   final PkSideInfo side;
   final int coins;
   final GlobalKey coinFlyKey;
   final Color accent;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final name = side.displayName.trim().isEmpty
         ? 'Host'
         : side.displayName.trim();
-    return Container(
+    final pill = Container(
       padding: const EdgeInsets.fromLTRB(3, 3, 8, 3),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(99),
@@ -519,6 +537,16 @@ class _HostPill extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return pill;
+    return Semantics(
+      button: true,
+      label: 'Earnings and withdraw',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: pill,
       ),
     );
   }
