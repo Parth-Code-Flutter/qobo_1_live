@@ -19,12 +19,12 @@ void main() {
       expect(formatCoinsWithUsd(100000), r'100,000 Coins ($10.00)');
     });
 
-    test('uses the same rate for session earnings', () {
-      expect(kCoinsPerDollar, kCoinUsdConversionRate);
-      expect(coinsToDollars(10000), 1);
-      expect(formatWholeUsdFromCoins(9999), r'$0');
-      expect(formatWholeUsdFromCoins(12800), r'$1');
-      expect(formatWholeUsdFromCoins(100000), r'$10');
+    test('withdrawals and session earnings use 25,000 coins per dollar', () {
+      expect(coinsToDollars(25000), 1);
+      expect(formatUsd(coinsToDollars(79027)), r'$3.16');
+      expect(formatWholeUsdFromCoins(24999), r'$0');
+      expect(formatWholeUsdFromCoins(25000), r'$1');
+      expect(formatWholeUsdFromCoins(100000), r'$4');
     });
   });
 }

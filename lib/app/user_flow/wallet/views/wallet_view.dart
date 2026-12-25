@@ -1664,7 +1664,7 @@ class _WalletViewState extends State<WalletView> {
                 ),
                 Spacing.v2,
                 AppText(
-                  text: '10,000 coins = \$1.00 USD',
+                  text: '25,000 coins = \$1.00 USD',
                   fontSize: TextStyles.k10FontSize,
                   color: AppLightUi.subtitle,
                 ),
@@ -1709,7 +1709,7 @@ class _WalletViewState extends State<WalletView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 10,000 coins = $1 hidden for now.
+          // 25,000 coins = $1 hidden for now.
           // _coinUsdRateNote(onDark: true),
           // Spacing.v10,
           _myCoinsEqualsNote(onDark: true),
@@ -1748,10 +1748,10 @@ class _WalletViewState extends State<WalletView> {
     );
   }
 
-  /// Recruitment rate: 10,000 coins = $1. Hidden for now.
+  /// Withdrawal rate: 25,000 coins = $1. Hidden for now.
   /*
   Widget _coinUsdRateNote({required bool onDark}) {
-    final coins = kCoinUsdConversionRate.round();
+    final coins = kCoinsPerDollar.round();
     final coinsText = coins.toString().replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
       (match) => '${match[1]},',
@@ -1790,7 +1790,7 @@ class _WalletViewState extends State<WalletView> {
   }
   */
 
-  /// My Coins at the same 10,000 = $1 rate. Not the diamond balance.
+  /// My Coins at the withdrawal rate, 25,000 = $1. Not the diamond balance.
   Widget _myCoinsEqualsNote({required bool onDark}) {
     final fg = onDark ? kColorWhite : AppLightUi.title;
     final bg = onDark
@@ -1858,7 +1858,7 @@ class _WalletViewState extends State<WalletView> {
                         () => Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // 10,000 coins = $1 hidden for now.
+                            // 25,000 coins = $1 hidden for now.
                             // _coinUsdRateNote(onDark: false),
                             // Spacing.v12,
                             _myCoinsEqualsNote(onDark: false),

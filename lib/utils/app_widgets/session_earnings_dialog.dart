@@ -360,7 +360,8 @@ class _SessionEarningsDialogState extends State<SessionEarningsDialog>
                       ),
                       Spacing.h6,
                       SemiBoldText(
-                        text: '10,000 coins = \$1',
+                        text:
+                            '${formatLedgerAmount(kCoinsPerDollar)} coins = \$1',
                         fontSize: TextStyles.k10FontSize,
                         color: kColorWhite,
                       ),

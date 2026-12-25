@@ -49,7 +49,8 @@ double parseWalletAmountDouble(dynamic value) {
   return double.tryParse(value?.toString().replaceAll(',', '') ?? '') ?? 0;
 }
 
-/// Recruitment/economy coin conversion: **10,000 coins = $1.00 USD**.
+/// Agency and host recruitment bonuses: **10,000 coins = $1.00 USD**.
+/// Withdrawals use [kCoinsPerDollar].
 const double kCoinUsdConversionRate = 10000;
 
 /// Converts platform coins into USD using the recruitment reward standard.
@@ -64,11 +65,12 @@ String formatCoinsWithUsd(num coins) {
   return '${formatLedgerAmount(roundedCoins)} Coins (${formatUsd(coinsToUsd(roundedCoins))})';
 }
 
-/// Shared alias retained for existing session/withdrawal callers.
-/// All economy surfaces use the same 10,000 coins = $1.00 USD rule.
-const double kCoinsPerDollar = kCoinUsdConversionRate;
+/// Withdrawals, and earnings that can be withdrawn: **25,000 coins = $1.00**.
+///
+/// The server pays out by its own rate. Keep both the same.
+const double kCoinsPerDollar = 25000;
 
-/// Converts coins or diamonds into USD using the platform rate.
+/// Converts coins or diamonds into USD at the withdrawal rate.
 double coinsToDollars(num coinsOrDiamonds) =>
     coinsOrDiamonds.toDouble() / kCoinsPerDollar;
 
@@ -117,7 +119,7 @@ String formatUsd(num dollars) {
   return '\$$fixed';
 }
 
-/// Whole-dollar label from coins/diamonds; `$0` below 10,000 (= $1).
+/// Whole-dollar label from coins/diamonds; `$0` below [kCoinsPerDollar].
 ///
 /// Session UIs should use this instead of [formatUsd] + [coinsToDollars] so
 /// partial amounts (e.g. 9 coins) never show as `$0.01`.

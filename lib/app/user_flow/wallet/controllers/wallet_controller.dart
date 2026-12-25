@@ -129,7 +129,7 @@ class WalletController extends GetxController with WidgetsBindingObserver {
   final diamondBalance = '0'.obs;
   final coinDollarBalance = '\$0.00'.obs;
 
-  /// USD equivalent from wallet API (`dollars` / diamonds÷1000).
+  /// USD equivalent from wallet API (`dollars`), else at [kCoinsPerDollar].
   final dollarBalance = '\$0.00'.obs;
   final dollarBalanceValue = 0.0.obs;
   final withdrawalLimit = '0'.obs;
@@ -206,7 +206,7 @@ class WalletController extends GetxController with WidgetsBindingObserver {
       );
       coinBalance.value = _formatAmount(coins);
       diamondBalance.value = _formatAmount(diamonds);
-      coinDollarBalance.value = formatUsd(coinsToUsd(coins));
+      coinDollarBalance.value = formatUsd(coinsToDollars(coins));
       final dollars = resolveEarnedDollars(
         data: data,
         diamondsFallback: diamonds,
