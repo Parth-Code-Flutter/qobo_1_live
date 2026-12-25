@@ -5,7 +5,6 @@ import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controll
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_gift_deduper.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_v1_battle_widgets.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebration_overlay.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 import 'package:qobo_one_live/repo/pk/pk_v1_repo.dart';
 
@@ -141,7 +140,6 @@ void main() {
   }
 
   Future<void> stop(WidgetTester tester) async {
-    PkWinnerCelebrationOverlay.dismiss();
     pk.clearEmbeddedBattle();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));
@@ -150,7 +148,7 @@ void main() {
   Future<int> secondsUntilWinner(WidgetTester tester, {int limit = 40}) async {
     for (var i = 1; i <= limit; i++) {
       await tester.pump(const Duration(seconds: 1));
-      if (PkWinnerCelebrationOverlay.isShowing) return i;
+      if (pk.stage.value == PkArenaStage.finished) return i;
     }
     return -1;
   }
@@ -196,7 +194,7 @@ void main() {
       repo.session = _battle('late', remaining: 50);
       await tester.pump(const Duration(seconds: 3));
       expect(pk.stage.value, PkArenaStage.battling);
-      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
+      expect(pk.stage.value == PkArenaStage.finished, isFalse);
       await stop(tester);
     });
 
@@ -210,7 +208,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+      expect(pk.stage.value == PkArenaStage.finished, isTrue);
       expect(pk.result.value!.winnerSide, PkBattleSide.a);
       await stop(tester);
     });
@@ -225,7 +223,7 @@ void main() {
         _session(_battle('two', remaining: 58, scoreA: 0, scoreB: 0)),
       );
       await tester.pump(const Duration(milliseconds: 400));
-      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
+      expect(pk.stage.value == PkArenaStage.finished, isFalse);
       expect(pk.session.value!.pkId, 'two');
       expect(pk.interactionsLocked.value, isFalse);
       expect(await secondsUntilWinner(tester), greaterThan(20));

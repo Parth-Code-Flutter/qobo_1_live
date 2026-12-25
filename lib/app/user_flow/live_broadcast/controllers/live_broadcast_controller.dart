@@ -2,6 +2,7 @@ import 'package:qobo_one_live/services/gifts/lucky_gift_reward.dart';
 import 'package:qobo_one_live/services/gifts/lucky_gift_session.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,6 +52,7 @@ import 'package:qobo_one_live/utils/ui_utils/gift_media_utils.dart';
 import 'package:qobo_one_live/utils/ui_utils/coin_fly_overlay.dart';
 import '../widgets/lucky_gift_trail.dart';
 import 'package:qobo_one_live/services/gifts/lucky_tap_sound.dart';
+import 'pk_chat_relay.dart';
 import '../widgets/lucky_demo_celebration.dart';
 import 'package:qobo_one_live/utils/ui_utils/avatar_fly_overlay.dart';
 import 'package:qobo_one_live/repo/frame/frame_repo.dart';
@@ -218,6 +220,7 @@ class LiveBroadcastController extends GetxController {
 
   Map<String, dynamic> _roomData = {};
   StreamSubscription<List<ZegoInRoomMessage>>? _messageSub;
+  StreamSubscription<ZegoUIKitReceiveSEIEvent>? _peerChatSub;
   StreamSubscription<List<ZegoUIKitUser>>? _userSub;
   StreamSubscription<dynamic>? _mediaSub;
   void Function(Map<String, dynamic>)? _roomBackgroundSocketListener;
@@ -330,7 +333,10 @@ class LiveBroadcastController extends GetxController {
       if (active) {
         _syncPkLocalAudience();
         ensurePkHostVideoReady();
+        _listenToAudioPkPeer();
       } else {
+        _pkChatRelay.stop();
+        _stopAudioPkPeer();
         restoreCameraAfterPk();
         unawaited(leavePkBridgeRoom());
       }
@@ -3331,6 +3337,132 @@ class LiveBroadcastController extends GetxController {
     final zego = ZegoUIKit();
     _messageSub = zego.getInRoomMessageListStream().listen(_syncChatFromZego);
     _syncChatFromZego(zego.getInRoomMessages());
+    _peerChatSub?.cancel();
+    _peerChatSub = zego.getReceiveCustomSEIStream().listen(
+      (event) => _onPkPeerChat(event.sei),
+    );
+  }
+
+  // --- Chat between the two rooms of a PK ---
+
+  late final _pkChatRelay = PkChatRelay((packet) async {
+    if (!isLiveStreamingSession) {
+      await ZegoUIKit().sendCustomSEI(packet);
+      return;
+    }
+    final bytes = utf8.encode(jsonEncode(packet));
+    await ZegoExpressEngine.instance.sendSEI(bytes, bytes.length);
+  });
+
+  /// Lines from the other room, with how many own-room lines came before each.
+  final _pkPeerLines = <(int, Map<String, dynamic>)>[];
+
+  /// Own-room messages the host has already looked at. Null before the first
+  /// list, which is history.
+  Set<String>? _checkedChatKeys;
+
+  Timer? _audioPkPeerTimer;
+  String _audioPkPeerStream = '';
+
+  String get _pkChatRoomId =>
+      (isLiveStreamingSession ? liveZegoRoomId : roomId.value).trim();
+
+  String get _runningPkId {
+    if (!isInRoomPkActive || !Get.isRegistered<PkV1Controller>()) return '';
+    return Get.find<PkV1Controller>().session.value?.pkId ?? '';
+  }
+
+  /// Hosts only: passes a line of this room on to the other team.
+  void _relayPkChat(String name, String text) {
+    if (!isHost.value || _runningPkId.isEmpty) return;
+    if (GiftMediaUtils.isGiftChatMessage(text) || _isEmojiMarker(text)) return;
+    _pkChatRelay.relay(
+      pkId: _runningPkId,
+      roomId: _pkChatRoomId,
+      name: name,
+      text: text,
+    );
+  }
+
+  /// Data attached to a played live stream.
+  void receiveExpressStreamData(List<int> data) {
+    try {
+      final packet = jsonDecode(utf8.decode(data));
+      if (packet is Map<String, dynamic>) _onPkPeerChat(packet);
+    } catch (_) {
+      // Not ours: cameras and encoders attach their own data.
+    }
+  }
+
+  void _onPkPeerChat(Map<String, dynamic> packet) {
+    if (isClosed) return;
+    final line = _pkChatRelay.receive(
+      packet,
+      pkId: _runningPkId,
+      roomId: _pkChatRoomId,
+    );
+    if (line == null) return;
+    final row = <String, dynamic>{
+      'sender': line.name,
+      'message': line.text,
+      'translation': '',
+      'isTranslated': false,
+      'isSystem': false,
+    };
+    if (!isLiveStreamingSession) {
+      // Zego sends the whole list on every message; keep the place of this one.
+      _pkPeerLines.add((chatMessages.length - _pkPeerLines.length, row));
+    }
+    chatMessages.add(row);
+  }
+
+  /// Audio rooms show no camera of the other host, so nothing played that
+  /// stream and its chat had no way in. Played silently, as before.
+  void _listenToAudioPkPeer() {
+    _audioPkPeerTimer?.cancel();
+    if (!isAudioRoom) return;
+    void tryPlay() {
+      if (_audioPkPeerStream.isNotEmpty || !isZegoConnected.value) return;
+      if (_runningPkId.isEmpty) return;
+      final session = Get.find<PkV1Controller>().session.value!;
+      for (final side in [session.sideA, session.sideB]) {
+        final stream = _pkPartyRoomStreamForHost(side.hostId);
+        if (stream.isEmpty) continue;
+        _audioPkPeerStream = stream;
+        unawaited(_playSilently(stream));
+        return;
+      }
+    }
+
+    tryPlay();
+    _audioPkPeerTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => tryPlay(),
+    );
+  }
+
+  Future<void> _playSilently(String stream) async {
+    try {
+      final engine = ZegoExpressEngine.instance;
+      await engine.setPlayVolume(stream, 0);
+      await engine.startPlayingStream(stream);
+      await engine.setPlayVolume(stream, 0);
+    } catch (_) {
+      if (_audioPkPeerStream == stream) _audioPkPeerStream = '';
+    }
+  }
+
+  void _stopAudioPkPeer() {
+    _audioPkPeerTimer?.cancel();
+    _audioPkPeerTimer = null;
+    final stream = _audioPkPeerStream;
+    _audioPkPeerStream = '';
+    if (stream.isEmpty) return;
+    unawaited(
+      Future(
+        () => ZegoExpressEngine.instance.stopPlayingStream(stream),
+      ).catchError((_) {}),
+    );
   }
 
   void _onViewerCountChanged() {
@@ -3413,11 +3545,25 @@ class LiveBroadcastController extends GetxController {
           : 'user_${session?.hashCode ?? 0}',
     );
 
-    chatMessages.assignAll(
-      messages
-          .where((message) => !_isEmojiMarker(message.message))
-          .map((message) => _mapZegoMessage(message, myId)),
-    );
+    final lines = messages
+        .where((message) => !_isEmojiMarker(message.message))
+        .map((message) => _mapZegoMessage(message, myId))
+        .toList();
+    for (final (i, (before, line)) in _pkPeerLines.indexed) {
+      final at = before + i;
+      lines.insert(at > lines.length ? lines.length : at, line);
+    }
+    chatMessages.assignAll(lines);
+
+    final checked = _checkedChatKeys;
+    _checkedChatKeys ??= {};
+    for (final message in messages) {
+      // Own lines go out from [sendMessage].
+      if (ZegoLiveIdUtils.sanitizeUserId(message.user.id) == myId) continue;
+      final key = '${message.messageID}_${message.timestamp}';
+      if (!_checkedChatKeys!.add(key) || checked == null) continue;
+      _relayPkChat(message.user.name, message.message);
+    }
 
     // When someone else shares a gift in the room, play the celebration.
     _maybeCelebrateIncomingGift(messages, myId);
@@ -4196,6 +4342,13 @@ class LiveBroadcastController extends GetxController {
       return;
     }
 
+    _relayPkChat(
+      Get.isRegistered<UserSessionController>()
+          ? Get.find<UserSessionController>().displayName
+          : hostName.value,
+      moderatedText,
+    );
+
     if (containsBadWord) {
       _showRoomToast(
         'Moderation Filter',
@@ -4277,6 +4430,7 @@ class LiveBroadcastController extends GetxController {
         'isTranslated': false,
         'isSystem': false,
       });
+      _relayPkChat(message.fromUser.userName, text);
     }
 
     if (giftEvents.isNotEmpty) {
@@ -8793,6 +8947,9 @@ class LiveBroadcastController extends GetxController {
     _vipSeatEntranceBaselineReady = false;
     VipEntranceOverlay.dismiss();
     _messageSub?.cancel();
+    _peerChatSub?.cancel();
+    _pkChatRelay.stop();
+    _stopAudioPkPeer();
     _userSub?.cancel();
     _mediaSub?.cancel();
     _giftCelebrationTracker.reset();

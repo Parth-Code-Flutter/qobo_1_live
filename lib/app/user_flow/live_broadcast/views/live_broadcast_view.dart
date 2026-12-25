@@ -2530,6 +2530,10 @@ class _StableZegoExpressLiveStreamingState
       _controller.receiveExpressLiveMessages(messageList);
     };
 
+    // Chat of the other PK host's room comes in on their camera stream.
+    express.ZegoExpressEngine.onPlayerRecvSEI = (streamID, data) =>
+        _controller.receiveExpressStreamData(data);
+
     express.ZegoExpressEngine.onRoomUserUpdate =
         (roomID, updateType, userList) {
           if (roomID != widget.liveId) return;
@@ -2584,6 +2588,7 @@ class _StableZegoExpressLiveStreamingState
     express.ZegoExpressEngine.onPlayerStateUpdate = null;
     express.ZegoExpressEngine.onRoomStreamUpdate = null;
     express.ZegoExpressEngine.onIMRecvBroadcastMessage = null;
+    express.ZegoExpressEngine.onPlayerRecvSEI = null;
     express.ZegoExpressEngine.onRoomUserUpdate = null;
 
     try {

@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebration_overlay.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/in_room_pk_stage_overlay.dart';
 
 // "ui_preview_" battles never call the server, so the clock alone decides.
 PkSession _battle(String id, {required int duration, required int remaining}) =>
@@ -33,46 +33,63 @@ PkSession _battle(String id, {required int duration, required int remaining}) =>
       ),
     );
 
-Future<void> _pumpApp(WidgetTester tester, Size size) async {
+Future<PkV1Controller> _showStage(WidgetTester tester, Size size) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(const GetMaterialApp(home: Scaffold()));
+  final pk = PkV1Controller();
+  await tester.pumpWidget(
+    GetMaterialApp(
+      home: Scaffold(
+        body: Obx(
+          () => pk.session.value == null
+              ? const Text('my room')
+              : InRoomPkStageOverlay(
+                  controller: pk,
+                  compact: size.width < 390,
+                  maxHeight: (size.height * 0.64).clamp(280.0, 600.0),
+                ),
+        ),
+      ),
+    ),
+  );
+  return pk;
 }
 
 void main() {
   for (final (duration, lead) in [(60, 30), (120, 30), (300, 30)]) {
-    testWidgets('a $duration s battle shows victory once, $lead s early', (
+    testWidgets('a $duration s battle crowns the winner $lead s early', (
       tester,
     ) async {
-      await _pumpApp(tester, const Size(390, 844));
-      final pk = PkV1Controller();
+      final pk = await _showStage(tester, const Size(390, 844));
       final battle = _battle(
         'once_$duration',
         duration: duration,
         remaining: lead + 3,
       );
       pk.applySessionForTest(battle);
-
       await tester.pump(const Duration(seconds: 1));
-      expect(pk.remainingSeconds.value, greaterThan(lead));
-      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
+      expect(find.text('WINNER'), findsNothing);
 
-      for (var i = 0; i < 4 && !PkWinnerCelebrationOverlay.isShowing; i++) {
+      for (var i = 0; i < 4 && find.text('WINNER').evaluate().isEmpty; i++) {
         await tester.pump(const Duration(seconds: 1));
       }
-      expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
       expect(pk.remainingSeconds.value, lead);
-      await tester.pump(); // the animation clock starts on this frame
-      await tester.pump(const Duration(milliseconds: 3300));
+      // Same battle screen, nothing on top of it.
+      await tester.pump(const Duration(seconds: 1));
+      expect(Get.isDialogOpen, isNot(true));
       expect(find.text('Ananya'), findsOneWidget);
       expect(find.text('900'), findsOneWidget);
+      expect(find.text('Close PK'), findsOneWidget);
+      expect(tester.getCenter(find.text('WINNER')).dx, lessThan(195));
 
-      // Stays until the battle clock would have run out.
+      // Stays until the battle clock has run out.
       await tester.pump(const Duration(seconds: 25));
-      expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
-      await tester.pump(const Duration(seconds: 2));
-      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
+      expect(find.text('WINNER'), findsOneWidget);
+      expect(find.text('00:04'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.text('my room'), findsOneWidget);
       expect(pk.embeddedInLiveRoom.value, isFalse);
 
       // The server still reports the battle as running.
@@ -80,59 +97,47 @@ void main() {
       pk.applySessionForTest(battle);
       await tester.pump(const Duration(seconds: 5));
       expect(pk.session.value, isNull);
-      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
 
       // A rematch is a new battle and works as usual.
       pk.applySessionForTest(
         _battle('rematch_$duration', duration: duration, remaining: lead + 9),
       );
-      expect(pk.session.value, isNotNull);
+      await tester.pump();
+      expect(find.text('WINNER'), findsNothing);
       pk.clearEmbeddedBattle();
       await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
     });
   }
 
-  for (final side in [PkBattleSide.a, PkBattleSide.b, PkBattleSide.tie]) {
+  for (final (scoreA, scoreB, tags) in [
+    (900, 400, ['WINNER']),
+    (400, 900, ['WINNER']),
+    (500, 500, ['DRAW', 'DRAW']),
+  ]) {
     for (final size in const [Size(320, 568), Size(390, 844), Size(844, 390)]) {
-      testWidgets('the ${side.name} result fits $size', (tester) async {
-        await _pumpApp(tester, size);
-        final session = _battle('fit', duration: 60, remaining: 30);
-        var finished = false;
-        PkWinnerCelebrationOverlay.show(
-          result: PkResult(
-            pkId: 'fit',
-            status: PkSessionStatus.ended,
-            winnerSide: side,
-            winnerId: '',
-            scoreA: 12345678,
-            scoreB: 12345000,
-            durationSec: 60,
-          ),
-          session: session,
-          topSupporters: const [
-            PkAudienceMember(
-              userId: '1',
-              displayName: 'A supporter with a very long name',
-              avatarUrl: '',
-            ),
-            PkAudienceMember(userId: '2', displayName: 'Meera', avatarUrl: ''),
-            PkAudienceMember(userId: '3', displayName: 'Kabir', avatarUrl: ''),
-          ],
-          onFinished: () => finished = true,
+      testWidgets('$scoreA-$scoreB is marked and fits $size', (tester) async {
+        final pk = await _showStage(tester, size);
+        pk.applySessionForTest(
+          _battle('fit$scoreA$size', duration: 60, remaining: 31),
         );
-        for (var i = 0; i < 66; i++) {
+        pk.scoreA.value = scoreA;
+        pk.scoreB.value = scoreB;
+        for (var i = 0; i < 30; i++) {
           await tester.pump(const Duration(milliseconds: 100));
           expect(tester.takeException(), isNull);
         }
-        expect(
-          find.text('Top supporters'),
-          side == PkBattleSide.tie ? findsNothing : findsOneWidget,
-        );
-        expect(finished, isFalse);
-        await tester.pump(PkWinnerCelebrationOverlay.minHold);
-        await tester.pump(const Duration(seconds: 1));
-        expect(finished, isTrue);
+        final mark = find.text(tags.first);
+        expect(mark, findsNWidgets(tags.length));
+        if (tags.length == 1) {
+          final onLeft = tester.getCenter(mark).dx < size.width / 2;
+          expect(onLeft, scoreA > scoreB);
+        }
+        await tester.tap(find.text('Close PK'));
+        await tester.pump();
+        expect(find.text('my room'), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
       });
     }
   }

@@ -74,7 +74,9 @@ class LiveRoomPkSidePanel extends StatelessWidget {
       final hasScore = controller.scoreA.value + controller.scoreB.value > 0;
       final share = controller.sideAProgress;
       final percentA = (share * 100).round();
-      final finished = controller.stage.value == PkArenaStage.finished;
+      final ended =
+          controller.stage.value == PkArenaStage.finished &&
+          controller.remainingSeconds.value <= 0;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -143,7 +145,7 @@ class LiveRoomPkSidePanel extends StatelessWidget {
                   'PK Time',
                 ),
                 Text(
-                  finished ? 'END' : controller.formattedTime,
+                  ended ? 'END' : controller.formattedTime,
                   textScaler: TextScaler.noScaling,
                   style: const TextStyle(
                     color: Colors.white,

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,10 +32,12 @@ void main() {
     late PkV1Controller pk;
     late List<String> sent;
     late int sendError;
+    late List<Map<String, dynamic>> toOtherRoom;
 
     Future<void> run(WidgetTester tester, Future<void> Function() body) async {
       sent = [];
       sendError = 0;
+      toOtherRoom = [];
       final messenger = tester.binding.defaultBinaryMessenger;
       for (final name in [
         'plugins.it_nomads.com/flutter_secure_storage',
@@ -46,6 +50,12 @@ void main() {
         );
       }
       messenger.setMockMethodCallHandler(_zegoChannel, (call) async {
+        if (call.method == 'sendSEI') {
+          toOtherRoom.add(
+            jsonDecode(utf8.decode(call.arguments['data'] as List<int>))
+                as Map<String, dynamic>,
+          );
+        }
         if (call.method != 'sendBroadcastMessage') return null;
         if (sendError == 0) sent.add(call.arguments['message'] as String);
         return {'errorCode': sendError, 'messageID': 1};
@@ -145,6 +155,59 @@ void main() {
         live.chatTextController.text = 'gg';
         await live.sendMessage();
         expect(sent, ['gg']);
+      });
+    });
+
+    testWidgets('the host passes room chat on to the other team, 3 copies', (
+      tester,
+    ) async {
+      await run(tester, () async {
+        final amit = ZegoUser(_amit.replaceAll('-', ''), 'Amit');
+        final hi = [ZegoBroadcastMessageInfo('hi team', 1, 1, amit)];
+        live.receiveExpressLiveMessages(hi);
+        await tester.pump(const Duration(seconds: 1));
+        expect(toOtherRoom, isEmpty, reason: 'a viewer does not relay');
+
+        live.isHost.value = true;
+        live.receiveExpressLiveMessages(hi);
+        live.chatTextController.text = 'welcome';
+        await live.sendMessage();
+        await tester.pump(const Duration(seconds: 2));
+        final texts = [for (final p in toOtherRoom) p['text']];
+        expect(texts.where((t) => t == 'hi team'), hasLength(3));
+        expect(texts.where((t) => t == 'welcome'), hasLength(3));
+        expect(toOtherRoom.first['name'], 'Amit');
+        live.isHost.value = false;
+      });
+    });
+
+    testWidgets('chat of the other team shows once, own room is ignored', (
+      tester,
+    ) async {
+      await run(tester, () async {
+        List<int> packet(String id, {String room = 'ls_room_2', String? pk}) =>
+            utf8.encode(
+              jsonEncode({
+                'kind': 'pk_chat',
+                'pk': pk ?? 'chat-pk',
+                'room': room,
+                'id': id,
+                'name': 'Riya',
+                'text': 'नमस्ते 👋',
+              }),
+            );
+        final before = live.chatMessages.length;
+        for (var i = 0; i < 3; i++) {
+          live.receiveExpressStreamData(packet('1'));
+        }
+        live.receiveExpressStreamData(packet('2', room: live.liveZegoRoomId));
+        live.receiveExpressStreamData(packet('3', pk: 'old'));
+        live.receiveExpressStreamData([0, 255, 3]);
+        expect(live.chatMessages.length, before + 1);
+        expect(live.chatMessages.last['sender'], 'Riya');
+        expect(live.chatMessages.last['message'], 'नमस्ते 👋');
+        await tester.pump(const Duration(seconds: 1));
+        expect(toOtherRoom, isEmpty, reason: 'must not go round in circles');
       });
     });
 

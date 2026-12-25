@@ -617,6 +617,13 @@ class PkResult {
   final int scoreB;
   final int durationSec;
 
+  /// The side to crown: the server's winner, else the higher score.
+  PkBattleSide get shownWinner {
+    if (winnerSide != PkBattleSide.none) return winnerSide;
+    if (scoreA == scoreB) return PkBattleSide.tie;
+    return scoreA > scoreB ? PkBattleSide.a : PkBattleSide.b;
+  }
+
   factory PkResult.fromJson(Map<String, dynamic> j) {
     final sideA = _asMap(j['sideA'] ?? j['side_a']);
     final sideB = _asMap(j['sideB'] ?? j['side_b']);

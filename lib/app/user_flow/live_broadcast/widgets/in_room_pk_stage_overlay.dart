@@ -101,6 +101,7 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
           secondsToReveal > 0 &&
           secondsToReveal <= 10;
       final isHost = controller.isSelfHost;
+      final winner = finished ? controller.result.value?.shownWinner : null;
       final onGift = isHost || finished ? null : actions.onGift;
 
       Widget pane(PkSideInfo side, {required bool isA}) => Expanded(
@@ -130,6 +131,7 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
               onEnd: widget.showEndButton && !finished && isHost
                   ? controller.confirmEndEmbeddedBattle
                   : null,
+              onClosePk: finished ? controller.clearEmbeddedBattle : null,
               onFollow: isHost ? null : actions.onFollow,
               onClose: isHost ? null : actions.onClose,
             ),
@@ -159,7 +161,8 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                           pane(sideB, isA: false),
                         ],
                       ),
-                      if (h >= 240) ...[
+                      // Only the winner wears a crown once the battle is over.
+                      if (h >= 240 && !finished) ...[
                         _neonCrown(left: 8, color: PkArenaColors.blueIce),
                         _neonCrown(right: 8, color: const Color(0xFFFF5C7F)),
                       ],
@@ -173,7 +176,9 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                             children: [
                               _PkEmblem(width: compact ? 74 : 84),
                               _ClockTab(
-                                text: finished
+                                text:
+                                    finished &&
+                                        controller.remainingSeconds.value <= 0
                                     ? 'END'
                                     : finalRush
                                     ? 'Winner in $secondsToReveal'
@@ -220,6 +225,12 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                             Expanded(
                               child: _TeamLabel(
                                 isA: true,
+                                crowned: !finished,
+                                tag: switch (winner) {
+                                  PkBattleSide.a => 'WINNER',
+                                  PkBattleSide.tie => 'DRAW',
+                                  _ => null,
+                                },
                                 lead: lead,
                                 onTap: onGift == null
                                     ? null
@@ -230,6 +241,12 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                             Expanded(
                               child: _TeamLabel(
                                 isA: false,
+                                crowned: !finished,
+                                tag: switch (winner) {
+                                  PkBattleSide.b => 'WINNER',
+                                  PkBattleSide.tie => 'DRAW',
+                                  _ => null,
+                                },
                                 lead: -lead,
                                 onTap: onGift == null
                                     ? null
@@ -239,6 +256,21 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                           ],
                         ),
                       ),
+                      if (winner == PkBattleSide.a || winner == PkBattleSide.b)
+                        Positioned(
+                          left: winner == PkBattleSide.a ? 0 : w / 2,
+                          width: w / 2,
+                          top: h * 0.02,
+                          child: IgnorePointer(
+                            child: Center(
+                              child: _WinnerCrown(
+                                key: ValueKey(winner),
+                                motion: _motion,
+                                height: (h * 0.13).clamp(28.0, 48.0),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (note.isNotEmpty)
                         Positioned(
                           left: 0,
@@ -330,6 +362,7 @@ class _TopRow extends StatelessWidget {
     required this.keyB,
     required this.compact,
     this.onEnd,
+    this.onClosePk,
     this.onFollow,
     this.onClose,
   });
@@ -342,6 +375,9 @@ class _TopRow extends StatelessWidget {
   final GlobalKey keyB;
   final bool compact;
   final VoidCallback? onEnd;
+
+  /// Leaves the finished battle and shows the normal room again.
+  final VoidCallback? onClosePk;
   final VoidCallback? onFollow;
   final VoidCallback? onClose;
 
@@ -362,7 +398,9 @@ class _TopRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 5),
-            if (onEnd != null)
+            if (onClosePk != null)
+              _PinkButton(label: 'Close PK', onTap: onClosePk!)
+            else if (onEnd != null)
               _PinkButton(label: 'End PK', onTap: onEnd!)
             else if (onFollow != null)
               _PinkButton(label: '+ Follow', onTap: onFollow!),
@@ -876,9 +914,19 @@ class _HostPane extends StatelessWidget {
 
 /// "Team A" / "Team B" with how far ahead or behind that side is.
 class _TeamLabel extends StatelessWidget {
-  const _TeamLabel({required this.isA, required this.lead, this.onTap});
+  const _TeamLabel({
+    required this.isA,
+    required this.lead,
+    this.crowned = true,
+    this.tag,
+    this.onTap,
+  });
 
   final bool isA;
+  final bool crowned;
+
+  /// "WINNER" or "DRAW" once the battle is over.
+  final String? tag;
 
   /// Points ahead of the other side. Negative when behind, 0 on a tie.
   final int lead;
@@ -902,6 +950,10 @@ class _TeamLabel extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (tag != null) ...[
+                _WinnerTag(tag!),
+                const SizedBox(height: 5),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
@@ -915,7 +967,7 @@ class _TeamLabel extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (isA) ...[crown, const SizedBox(width: 5)],
+                    if (isA && crowned) ...[crown, const SizedBox(width: 5)],
                     Text(
                       isA ? 'Team A' : 'Team B',
                       style: const TextStyle(
@@ -927,7 +979,7 @@ class _TeamLabel extends StatelessWidget {
                         shadows: _textShadow,
                       ),
                     ),
-                    if (!isA) ...[const SizedBox(width: 5), crown],
+                    if (!isA && crowned) ...[const SizedBox(width: 5), crown],
                   ],
                 ),
               ),
@@ -970,6 +1022,93 @@ class _TeamLabel extends StatelessWidget {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Springs in when the winner is shown.
+class _PopIn extends StatelessWidget {
+  const _PopIn({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween<double>(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 900),
+    curve: Curves.elasticOut,
+    builder: (context, t, child) => Transform.scale(scale: t, child: child),
+    child: child,
+  );
+}
+
+/// Floating crown at the top of the winning host's camera.
+class _WinnerCrown extends StatelessWidget {
+  const _WinnerCrown({super.key, required this.motion, required this.height});
+
+  final Animation<double> motion;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PopIn(
+      child: AnimatedBuilder(
+        animation: motion,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, 2.5 * math.sin(motion.value * math.pi * 4)),
+          child: child,
+        ),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              radius: 0.75,
+              colors: [Color(0x99FFC94D), Color(0x00FFC94D)],
+            ),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: height * 0.5),
+            child: CustomPaint(
+              size: Size(height * 1.36, height),
+              painter: const PkCrownPainter(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "WINNER" above the team name, clear of the host's face. "DRAW" on a tie.
+class _WinnerTag extends StatelessWidget {
+  const _WinnerTag(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PopIn(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(99),
+          gradient: const LinearGradient(
+            colors: [Color(0xFFFFF0B8), PkArenaColors.gold],
+          ),
+          border: Border.all(color: Colors.white, width: 1.2),
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          textScaler: TextScaler.noScaling,
+          style: const TextStyle(
+            color: Color(0xFF5A2300),
+            fontWeight: FontWeight.w900,
+            fontSize: 16,
+            height: 1.2,
+            letterSpacing: 0.8,
           ),
         ),
       ),

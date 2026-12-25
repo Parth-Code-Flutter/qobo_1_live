@@ -4,7 +4,6 @@ import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/widgets/pk_audience_sheet.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebration_overlay.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/repo/pk/pk_v1_repo.dart';
@@ -172,7 +171,6 @@ void main() {
   }
 
   Future<void> leave(WidgetTester tester) async {
-    PkWinnerCelebrationOverlay.dismiss();
     pk.clearEmbeddedBattle();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 12));
@@ -278,7 +276,7 @@ void main() {
       'status': 'completed',
     });
     await tester.pump(const Duration(milliseconds: 300));
-    expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+    expect(pk.stage.value == PkArenaStage.finished, isTrue);
     expect(pk.result.value!.winnerSide, PkBattleSide.b);
     await tester.pump(const Duration(seconds: 11));
     await tester.pump(const Duration(milliseconds: 500));
@@ -296,7 +294,7 @@ void main() {
     var shownAt = -1;
     for (var i = 0; i < 8 && shownAt < 0; i++) {
       await tester.pump(const Duration(seconds: 1));
-      if (PkWinnerCelebrationOverlay.isShowing) {
+      if (pk.stage.value == PkArenaStage.finished) {
         shownAt = pk.remainingSeconds.value;
       }
     }
@@ -305,8 +303,8 @@ void main() {
 
     // Stays for the rest of the battle clock, not a few seconds.
     await tester.pump(const Duration(seconds: 27));
-    expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
-    expect(find.text('VICTORY'), findsNothing, reason: 'letters are separate');
+    expect(pk.stage.value == PkArenaStage.finished, isTrue);
+    expect(find.text('my room'), findsOneWidget, reason: 'no other screen');
     await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('my room'), findsOneWidget);
@@ -321,34 +319,24 @@ void main() {
     pk.onRoomPkEvent('pk_score_update', {'battle_id': 'two'});
     pk.onRoomPkEvent('pk_completed', {'battleId': 'two'});
     await tester.pump(const Duration(seconds: 1));
-    expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
+    expect(pk.stage.value == PkArenaStage.finished, isFalse);
     expect(PkLiveRoomBridge.isActive.value, isFalse);
     await leave(tester);
   });
 
-  for (final how in ['close button', 'back to room', 'back key']) {
-    testWidgets('the winner can be closed early with the $how', (tester) async {
-      await enterRoom(tester);
-      rooms.active = _active('early $how', remaining: 31, s1: 9);
-      await pk.watchRoomBattle('early $how', activeBody: rooms.active);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
-      if (how == 'close button') {
-        await tester.tap(find.byIcon(Icons.close_rounded));
-      } else if (how == 'back to room') {
-        await tester.tap(find.textContaining('Back to room'));
-      } else {
-        await tester.binding.handlePopRoute();
-      }
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(PkWinnerCelebrationOverlay.isShowing, isFalse);
-      expect(find.text('my room'), findsOneWidget);
-      expect(PkLiveRoomBridge.isActive.value, isFalse);
-      expect(pk.interactionsLocked.value, isFalse);
-      await leave(tester);
-    });
-  }
+  testWidgets('the winner can be closed early', (tester) async {
+    await enterRoom(tester);
+    rooms.active = _active('early', remaining: 31, s1: 9);
+    await pk.watchRoomBattle('early', activeBody: rooms.active);
+    await tester.pump(const Duration(seconds: 2));
+    expect(pk.stage.value, PkArenaStage.finished);
+    pk.clearEmbeddedBattle(); // "Close PK" on the stage
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('my room'), findsOneWidget);
+    expect(PkLiveRoomBridge.isActive.value, isFalse);
+    expect(pk.interactionsLocked.value, isFalse);
+    await leave(tester);
+  });
 
   testWidgets('viewers get their photos, once each, also when late', (
     tester,
@@ -448,7 +436,7 @@ void main() {
     rooms.active = _active('sheet', remaining: 31, s1: 9);
     await pk.watchRoomBattle('sheet', activeBody: rooms.active);
     await tester.pump(const Duration(seconds: 2));
-    expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+    expect(pk.stage.value == PkArenaStage.finished, isTrue);
     Get.bottomSheet<void>(const SizedBox(height: 80, child: Text('sheet')));
     await tester.pump(const Duration(seconds: 31));
     await tester.pump(const Duration(milliseconds: 500));
@@ -456,7 +444,6 @@ void main() {
     Get.back<void>();
     await tester.pumpAndSettle();
     expect(find.text('my room'), findsOneWidget);
-    expect(find.text('VICTORY'), findsNothing);
     await leave(tester);
   });
 

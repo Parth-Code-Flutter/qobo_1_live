@@ -13,7 +13,6 @@ import 'package:qobo_one_live/repo/pk/pk_v1_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_battle_duration_picker_dialog.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebration_overlay.dart';
 import 'package:qobo_one_live/services/pk/pk_invitation_inbox.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
 import 'package:qobo_one_live/services/realtime/user_realtime_socket_service.dart';
@@ -128,7 +127,7 @@ class PkV1Controller extends GetxController {
   /// When true, battle UI is rendered inside the live room (not the arena route).
   final embeddedInLiveRoom = false.obs;
 
-  /// When true, gifts + chat are frozen (last 5s / result reveal).
+  /// When true, gifts are frozen (the winner is on screen). Chat stays open.
   final interactionsLocked = false.obs;
 
   Timer? _clockTimer;
@@ -196,7 +195,6 @@ class PkV1Controller extends GetxController {
     _resyncTimer?.cancel();
     _exitAfterResultTimer?.cancel();
     _stopOutgoingWait();
-    PkWinnerCelebrationOverlay.dismiss();
     _socket?.removePkBattleV1Listener(_onSocketEvent);
     final pkId = session.value?.pkId;
     if (pkId != null && pkId.isNotEmpty) {
@@ -270,7 +268,6 @@ class PkV1Controller extends GetxController {
     _exitAfterResultTimer?.cancel();
     _stopOutgoingWait();
     _exitAfterResultTimer = null;
-    PkWinnerCelebrationOverlay.dismiss();
     _resultHandled = false;
     _socket?.leavePkChannel();
     session.value = null;
@@ -2295,7 +2292,7 @@ class PkV1Controller extends GetxController {
     _resultHandled = true;
     interactionsLocked.value = true;
 
-    // Stop looping gift SVGA/sound from the last send before the win overlay.
+    // Stop looping gift SVGA/sound from the last send before the winner shows.
     _stopPkGiftMedia();
 
     result.value = r;
@@ -2308,27 +2305,34 @@ class PkV1Controller extends GetxController {
     _resyncTimer?.cancel();
     _exitAfterResultTimer?.cancel();
 
-    final currentSession = session.value;
-    PkWinnerCelebrationOverlay.show(
-      result: r,
-      session: currentSession,
-      // Shown early, it stays until the battle clock would have run out.
-      hold: Duration(
-        seconds: _earlyFinishTriggered
-            ? math.min(remainingSeconds.value, winnerRevealLeadSec)
-            : 0,
-      ),
-      topSupporters: switch (PkWinnerCelebrationOverlay.winnerOf(r)) {
-        PkBattleSide.a => sideATopContributors.toList(),
-        PkBattleSide.b => sideBTopContributors.toList(),
-        _ => const [],
-      },
-      onFinished: () {
-        if (!isClosed) {
-          clearEmbeddedBattle();
-        }
-      },
-    );
+    if (session.value == null) {
+      // The battle never opened here: there is no stage to crown anyone on.
+      clearEmbeddedBattle();
+      return;
+    }
+    _holdWinnerOnStage();
+  }
+
+  /// Shortest time the winner stays, for a battle that ended with no time left.
+  static const minWinnerHoldSec = 10;
+
+  /// Keeps the battle on screen with the crown, then returns to the room.
+  /// Shown early, it stays until the battle clock runs out.
+  void _holdWinnerOnStage() {
+    final clock = _earlyFinishTriggered
+        ? math.min(remainingSeconds.value, winnerRevealLeadSec)
+        : 0;
+    remainingSeconds.value = clock;
+    final hold = math.max(clock, minWinnerHoldSec);
+    final since = DateTime.now();
+    var ticks = 0;
+    _exitAfterResultTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      ticks++;
+      // The timer sleeps while the app is in the background.
+      final gone = math.max(ticks, DateTime.now().difference(since).inSeconds);
+      remainingSeconds.value = math.max(0, clock - gone);
+      if (gone >= hold) clearEmbeddedBattle();
+    });
   }
 
   void _stopPkGiftMedia() {
@@ -2575,7 +2579,8 @@ class PkV1Controller extends GetxController {
   }
 
   void _handleRtcUnbridge(Map<String, dynamic> data) {
-    rtcBridge.value = null;
+    // The winner stays on the battle screen: both cameras still need this.
+    if (stage.value != PkArenaStage.finished) rtcBridge.value = null;
     final id = (data['pkId'] ?? data['pk_id'] ?? session.value?.pkId ?? '')
         .toString()
         .trim();

@@ -8,7 +8,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_winner_celebration_overlay.dart';
 import 'package:qobo_one_live/services/firebase/pk_battle_push_handler.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
 
@@ -98,7 +97,7 @@ void main() {
           'status': 'completed',
         });
         await tester.pump(const Duration(milliseconds: 300));
-        expect(PkWinnerCelebrationOverlay.isShowing, isTrue);
+        expect(pk.stage.value == PkArenaStage.finished, isTrue);
         await tester.pump(const Duration(seconds: 11));
         await tester.pump(const Duration(milliseconds: 500));
         expect(PkLiveRoomBridge.isActive.value, isFalse);
