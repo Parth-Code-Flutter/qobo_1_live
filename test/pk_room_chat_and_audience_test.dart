@@ -211,6 +211,46 @@ void main() {
       });
     });
 
+    testWidgets('PK gifts raise the host earnings at the top, less the fee', (
+      tester,
+    ) async {
+      await run(tester, () async {
+        live.sessionEarnings.seed(coins: 40);
+        final amit = ZegoUser(_amit.replaceAll('-', ''), 'Amit');
+        await live.announcePkGift(
+          const PkGiftEvent(
+            pkId: 'chat-pk',
+            targetSide: PkBattleSide.a,
+            giftId: 'rose',
+            giftName: 'Rose',
+            iconUrl: '',
+            animationUrl: '',
+            soundUrl: '',
+            quantity: 1,
+            pkPoints: 100,
+            senderId: 'viewer',
+            senderName: '',
+            senderAvatar: '',
+          ),
+          hostName: 'Priya',
+          hostId: 'host-1',
+        );
+        live.receiveExpressLiveMessages([
+          ZegoBroadcastMessageInfo(sent.single, 5, 5, amit),
+        ]);
+        expect(pk.coinsOf(PkBattleSide.a), 100);
+        expect(live.sessionEarnings.displayCoins, 80);
+        // The server's score is the same gift, not another one.
+        pk.scoreA.value = 100;
+        expect(live.sessionEarnings.displayCoins, 80);
+        pk.scoreB.value = 900;
+        expect(live.sessionEarnings.displayCoins, 80, reason: 'other team');
+        pk.scoreA.value = 200;
+        expect(live.sessionEarnings.displayCoins, 160);
+        await tester.pump(const Duration(seconds: 6));
+      });
+    });
+
     testWidgets('the host passes a gift on, and it shows once over there', (
       tester,
     ) async {
@@ -244,10 +284,10 @@ void main() {
         live.receiveExpressLiveMessages([
           ZegoBroadcastMessageInfo(sent.single, 8, 8, amit),
         ]);
-        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 2));
         live.isHost.value = false;
         final gifts = [...toOtherRoom.where((p) => p['kind'] == 'pk_gift')];
-        expect(gifts, hasLength(3));
+        expect(gifts, hasLength(6));
         expect(gifts.first['host'], 'host-2');
         expect(gifts.first['qty'], 5);
 
@@ -431,12 +471,14 @@ void main() {
     });
   }
 
-  test('coins move with the score, unless the server counts them apart', () {
+  test('coins are the most any source knows of', () {
     final pk = PkV1Controller()..session.value = _twoRooms(PkBattleSide.none);
+    pk.sideAGifted.value = 50;
+    expect(pk.coinsOf(PkBattleSide.a), 50, reason: 'the server is silent');
     pk.scoreA.value = 150;
-    expect(pk.coinsOf(PkBattleSide.a), 150, reason: 'no coins from the server');
+    expect(pk.coinsOf(PkBattleSide.a), 150);
     pk.sideADiamonds.value = 90;
-    expect(pk.coinsOf(PkBattleSide.a), 90, reason: 'the server knows better');
+    expect(pk.coinsOf(PkBattleSide.a), 150);
     expect(pk.coinsOf(PkBattleSide.b), 0);
   });
 

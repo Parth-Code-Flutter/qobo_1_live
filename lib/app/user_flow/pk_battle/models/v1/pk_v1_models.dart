@@ -682,6 +682,22 @@ class PkGiftEvent {
   final String senderName;
   final String senderAvatar;
 
+  PkGiftEvent onSide(PkBattleSide side) => PkGiftEvent(
+    eventId: eventId,
+    pkId: pkId,
+    targetSide: side,
+    giftId: giftId,
+    giftName: giftName,
+    iconUrl: iconUrl,
+    animationUrl: animationUrl,
+    soundUrl: soundUrl,
+    quantity: quantity,
+    pkPoints: pkPoints,
+    senderId: senderId,
+    senderName: senderName,
+    senderAvatar: senderAvatar,
+  );
+
   /// This gift with an [earlier] one of the same kind and sender counted in.
   PkGiftEvent plus(PkGiftEvent earlier) => PkGiftEvent(
     eventId: eventId,

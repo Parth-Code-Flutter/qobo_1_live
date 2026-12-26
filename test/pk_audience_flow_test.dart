@@ -387,6 +387,87 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('a gift no message told us about shows from the score', (
+    tester,
+  ) async {
+    await enterRoom(tester);
+    rooms.active = _active('missed', s1: 20, s2: 10);
+    await pk.watchRoomBattle('missed', activeBody: rooms.active);
+    await tester.pump();
+    expect(pk.recentGiftsB, isEmpty);
+    // Only the regular refresh brings the other room's score.
+    rooms.active = _active('missed', remaining: 95, s1: 20, s2: 60);
+    await pk.refreshSession('missed');
+    expect(pk.coinsOf(PkBattleSide.b), 60);
+    await tester.pump(const Duration(seconds: 4));
+    expect(pk.recentGiftsB.single.pkPoints, 50);
+    expect(pk.recentGiftsA, isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('a gift already shown is not shown again from the score', (
+    tester,
+  ) async {
+    await enterRoom(tester);
+    rooms.active = _active('seen');
+    await pk.watchRoomBattle('seen', activeBody: rooms.active);
+    await tester.pump();
+    rooms.active = _active('seen', remaining: 95, s2: 50);
+    pk.onRoomChatGift(
+      const PkGiftEvent(
+        pkId: 'seen',
+        targetSide: PkBattleSide.b,
+        giftId: 'rose',
+        giftName: 'Rose',
+        iconUrl: '',
+        animationUrl: '',
+        soundUrl: '',
+        quantity: 1,
+        pkPoints: 50,
+        senderId: 'amit',
+        senderName: 'Amit',
+        senderAvatar: '',
+      ),
+    );
+    await tester.pump(const Duration(seconds: 6));
+    expect(pk.scoreB.value, 50);
+    expect(pk.coinsOf(PkBattleSide.b), 50);
+    expect(pk.recentGiftsB.single.giftName, 'Rose');
+    expect(pk.recentGiftsB.single.quantity, 1);
+    await leave(tester);
+  });
+
+  for (final (name, target) in [
+    ('the host', {'receiver_id': 'hostB'}),
+    ('nobody', <String, dynamic>{}),
+  ]) {
+    testWidgets('a server gift naming $name finds its team', (tester) async {
+      await enterRoom(tester);
+      rooms.active = _active('team');
+      await pk.watchRoomBattle('team', activeBody: rooms.active);
+      await tester.pump();
+      pk.onRoomPkEvent('pk_score_update', {
+        'battle_id': 'team',
+        'room1Id': 'room1',
+        'room2Id': 'room2',
+        'room1Score': 0,
+        'room2Score': 100,
+        'lastGift': {
+          'sender_id': 'amit',
+          'sender_name': 'Amit',
+          'gift_id': 'rose',
+          'gift_name': 'Rose',
+          'coin_value': 100,
+          ...target,
+        },
+      });
+      await tester.pump();
+      expect(pk.recentGiftsB.single.senderName, 'Amit');
+      expect(pk.coinsOf(PkBattleSide.b), 100);
+      await leave(tester);
+    });
+  }
+
   testWidgets('a gift seen in room chat and on the socket shows once', (
     tester,
   ) async {

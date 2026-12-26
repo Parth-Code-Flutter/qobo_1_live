@@ -36,6 +36,9 @@ class PkChatRelay {
 
   /// A packet can be lost with its video frame, so each one goes out 3 times.
   static const _copies = 3;
+
+  /// A gift must arrive, so it survives a longer hiccup.
+  static const _giftCopies = 6;
   static const _gap = Duration(milliseconds: 120);
 
   /// Zego takes 4096 bytes. A letter can need 4, plus the packet itself.
@@ -90,7 +93,7 @@ class PkChatRelay {
           'avatar': url(gift.senderAvatar),
         },
       },
-      _copies,
+      gift == null ? _copies : _giftCopies,
     ));
     _timer ??= Timer.periodic(_gap, (_) => _sendNext());
     if (_waiting.length == 1) _sendNext();

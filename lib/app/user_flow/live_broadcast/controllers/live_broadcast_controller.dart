@@ -3,6 +3,7 @@ import 'package:qobo_one_live/services/gifts/lucky_gift_session.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -334,9 +335,12 @@ class LiveBroadcastController extends GetxController {
         _syncPkLocalAudience();
         ensurePkHostVideoReady();
         _listenToAudioPkPeer();
+        _followPkEarnings();
       } else {
         _pkChatRelay.stop();
         _stopAudioPkPeer();
+        _pkEarningsWorker?.dispose();
+        _pkEarningsWorker = null;
         restoreCameraAfterPk();
         unawaited(leavePkBridgeRoom());
       }
@@ -1875,11 +1879,60 @@ class LiveBroadcastController extends GetxController {
       );
       if (sessionEarnings.displayCoins > 0) break;
     }
+    // A total without the battle's gifts must not take them back.
+    _creditPkEarnings();
     if (sessionEarnings.displayCoins > 0) {
       _rememberHostSessionIfNeeded();
     } else {
       _restoreHostSessionIfNeeded();
     }
+  }
+
+  Worker? _pkEarningsWorker;
+  String _pkEarningsPkId = '';
+  int _pkEarningsBase = 0;
+  int _pkCoinsBase = 0;
+
+  /// The least this host has earned, counting the battle's gifts.
+  int _pkEarningsFloor = 0;
+
+  /// PK gifts are announced for show only, so the host's own earnings stood
+  /// still during a battle, at the top of the room and in the withdraw popup.
+  void _followPkEarnings() {
+    if (!Get.isRegistered<PkV1Controller>()) return;
+    _pkEarningsWorker?.dispose();
+    _creditPkEarnings();
+    _pkEarningsWorker = everAll(
+      Get.find<PkV1Controller>().coinSources,
+      (_) => _creditPkEarnings(),
+    );
+  }
+
+  /// Raises the earnings to at least what the battle brought. Never adds on top
+  /// of a server total that has these gifts already.
+  void _creditPkEarnings() {
+    if (_exitReported) return;
+    final pk = Get.isRegistered<PkV1Controller>()
+        ? Get.find<PkV1Controller>()
+        : null;
+    final pkId = pk?.session.value?.pkId ?? '';
+    if (pk != null && pkId.isNotEmpty) {
+      final coins = pk.coinsOf(pk.defaultGiftSide);
+      if (pkId != _pkEarningsPkId) {
+        _pkEarningsPkId = pkId;
+        _pkEarningsBase = sessionEarnings.displayCoins;
+        _pkCoinsBase = coins;
+      }
+      _pkEarningsFloor = math.max(
+        _pkEarningsFloor,
+        _pkEarningsBase +
+            GiftShareEconomics.netAfterCommission(coins - _pkCoinsBase),
+      );
+    }
+    final missing = _pkEarningsFloor - sessionEarnings.displayCoins;
+    if (missing <= 0) return;
+    sessionEarnings.applyDelta(coins: missing);
+    _rememberHostSessionIfNeeded();
   }
 
   /// Ids the session-earnings GET may accept (UUID first, then Zego channel).
@@ -8997,6 +9050,7 @@ class LiveBroadcastController extends GetxController {
     VipEntranceOverlay.dismiss();
     _messageSub?.cancel();
     _peerChatSub?.cancel();
+    _pkEarningsWorker?.dispose();
     _pkChatRelay.stop();
     _stopAudioPkPeer();
     _userSub?.cancel();

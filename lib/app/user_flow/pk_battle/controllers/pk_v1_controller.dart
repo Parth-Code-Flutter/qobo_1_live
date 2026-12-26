@@ -108,6 +108,10 @@ class PkV1Controller extends GetxController {
   final sideADiamonds = 0.obs;
   final sideBDiamonds = 0.obs;
 
+  /// Score when this phone opened the battle, plus the gifts it saw since.
+  final sideAGifted = 0.obs;
+  final sideBGifted = 0.obs;
+
   /// Coin-fly targets for host A / B cards on the in-room PK stage.
   final GlobalKey hostACoinFlyKey = GlobalKey(debugLabel: 'pkHostACoinFly');
   final GlobalKey hostBCoinFlyKey = GlobalKey(debugLabel: 'pkHostBCoinFly');
@@ -307,7 +311,13 @@ class PkV1Controller extends GetxController {
     _hostLookupDone = false;
     _pendingA = 0;
     _pendingB = 0;
-    _coinsAreScore.clear();
+    sideAGifted.value = 0;
+    sideBGifted.value = 0;
+    for (final m in _missedGifts.values) {
+      m.timer.cancel();
+    }
+    _missedGifts.clear();
+    _lastGiftAt.clear();
     _roomAudience = const [];
     _longestRemaining = 0;
     _startingTicks = 0;
@@ -1141,6 +1151,8 @@ class PkV1Controller extends GetxController {
     } else {
       scoreA.value = s.sideA.score;
       scoreB.value = s.sideB.score;
+      sideAGifted.value = s.sideA.score;
+      sideBGifted.value = s.sideB.score;
     }
     final coinsA = s.sideA.earnings > 0 ? s.sideA.earnings : s.sideA.diamonds;
     final coinsB = s.sideB.earnings > 0 ? s.sideB.earnings : s.sideB.diamonds;
@@ -1148,8 +1160,8 @@ class PkV1Controller extends GetxController {
       sideADiamonds.value = 0;
       sideBDiamonds.value = 0;
     }
-    _setCoins(PkBattleSide.a, coinsA, score: s.sideA.score);
-    _setCoins(PkBattleSide.b, coinsB, score: s.sideB.score);
+    _setCoins(PkBattleSide.a, coinsA);
+    _setCoins(PkBattleSide.b, coinsB);
     machineState.value = s.status.name;
     outgoingInvitation.value = null;
     _applyAudiencesFromSession(s, keepWhenEmpty: sameBattle);
@@ -1289,6 +1301,7 @@ class PkV1Controller extends GetxController {
     final shown = isA ? scoreA : scoreB;
     final confirmed = shown.value - (isA ? _pendingA : _pendingB);
     if (fromServer <= confirmed) return;
+    _expectGift(side, fromServer - confirmed);
     if (isA) {
       _pendingA = 0;
     } else {
@@ -1297,29 +1310,122 @@ class PkV1Controller extends GetxController {
     shown.value = fromServer;
   }
 
-  /// Whether a side's coins and score are the same number on this server.
-  final _coinsAreScore = <PkBattleSide, bool>{};
-
   /// Applies a host's coins from the server. Like the score they only grow, so
   /// an older reply never takes coins back.
-  void _setCoins(PkBattleSide side, int coins, {int? score}) {
-    if (coins <= 0) return;
+  void _setCoins(PkBattleSide side, int coins) {
     final shown = side == PkBattleSide.b ? sideBDiamonds : sideADiamonds;
-    if (score != null) _coinsAreScore[side] = coins == score;
     if (coins > shown.value) shown.value = coins;
   }
 
-  /// Coins gifted to [side] in this battle.
+  /// Coins gifted to [side] in this battle: the most any source knows of.
   ///
-  /// Score messages carry no coins, so the number stood still until the next
-  /// refresh, and at 0 on the older API. The score is the coins gifted, unless
-  /// the server has sent a different amount.
+  /// The server's coins and score come late, or not at all on some phones, so
+  /// the gifts seen on this phone count too.
   int coinsOf(PkBattleSide side) {
     final isB = side == PkBattleSide.b;
-    final coins = (isB ? sideBDiamonds : sideADiamonds).value;
-    final score = (isB ? scoreB : scoreA).value;
-    if (coins > 0 && !(_coinsAreScore[side] ?? false)) return coins;
-    return math.max(coins, score);
+    return math.max(
+      (isB ? sideBDiamonds : sideADiamonds).value,
+      math.max(
+        (isB ? scoreB : scoreA).value,
+        (isB ? sideBGifted : sideAGifted).value,
+      ),
+    );
+  }
+
+  /// Fires when [coinsOf] may have changed.
+  List<RxInt> get coinSources => [
+    scoreA,
+    scoreB,
+    sideADiamonds,
+    sideBDiamonds,
+    sideAGifted,
+    sideBGifted,
+  ];
+
+  /// When the newest gift to each side was shown, also per sender.
+  final _lastGiftAt = <String, DateTime>{};
+
+  /// Score rises whose gift has not been shown yet.
+  final _missedGifts =
+      <PkBattleSide, ({Timer timer, int points, Map<String, int> fans})>{};
+
+  /// The score of [side] rose, so somebody sent a gift. Its own message can miss
+  /// this phone, most often one from the other room; it is then shown from the
+  /// score, so that no gift stays unseen.
+  void _expectGift(PkBattleSide side, int points) {
+    final s = session.value;
+    if (s == null || stage.value != PkArenaStage.battling) return;
+    final waiting = _missedGifts[side];
+    if (waiting != null) {
+      _missedGifts[side] = (
+        timer: waiting.timer,
+        points: waiting.points + points,
+        fans: waiting.fans,
+      );
+      return;
+    }
+    // The fans' points are still the old ones here.
+    _missedGifts[side] = (
+      timer: Timer(const Duration(seconds: 3), () => _showMissedGift(side)),
+      points: points,
+      fans: {
+        for (final m in _fansOf(side))
+          ZegoLiveIdUtils.sanitizeUserId(m.userId): m.points,
+      },
+    );
+  }
+
+  List<PkAudienceMember> _fansOf(PkBattleSide side) =>
+      side == PkBattleSide.b ? sideBTopContributors : sideATopContributors;
+
+  void _showMissedGift(PkBattleSide side) {
+    final missed = _missedGifts.remove(side);
+    final s = session.value;
+    if (missed == null || s == null || isClosed || _resultHandled) return;
+    void show(int points, [PkAudienceMember? sender]) {
+      _showGiftRow(
+        PkGiftEvent(
+          pkId: s.pkId,
+          targetSide: side,
+          giftId: '',
+          giftName: 'Gift',
+          iconUrl: '',
+          animationUrl: '',
+          soundUrl: '',
+          quantity: 1,
+          pkPoints: points,
+          senderId: sender?.userId ?? '',
+          senderName: sender?.displayName ?? '',
+          senderAvatar: sender?.avatarUrl ?? '',
+        ),
+      );
+      _playPkHostCoinFly(side: side, earnedAmount: points);
+    }
+
+    var named = false;
+    for (final m in _fansOf(side).toList()) {
+      final points =
+          m.points -
+          (missed.fans[ZegoLiveIdUtils.sanitizeUserId(m.userId)] ?? 0);
+      // More than the rise: an old total this phone had not seen before.
+      if (points <= 0 || points > missed.points) continue;
+      named = true;
+      if (!_shownLately(side, m.userId)) show(points, m);
+    }
+    if (!named && !_shownLately(side)) show(missed.points);
+  }
+
+  String _giftAtKey(PkBattleSide side, String senderId) =>
+      senderId.isEmpty
+      ? side.name
+      : '${side.name}|${ZegoLiveIdUtils.sanitizeUserId(senderId)}';
+
+  /// Whether a gift to [side], from [senderId] when given, was just shown. The
+  /// score can come well after its gift.
+  bool _shownLately(PkBattleSide side, [String senderId = '']) {
+    final at = _lastGiftAt[_giftAtKey(side, senderId)];
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(seconds: 12);
   }
 
   bool _isRunning(PkSessionStatus status) =>
@@ -2065,21 +2171,15 @@ class PkV1Controller extends GetxController {
       return;
     }
     final event = _withCatalogMedia(raw);
-    lastGift.value = event;
-    if (event.targetSide != PkBattleSide.none) {
-      final recent = event.targetSide == PkBattleSide.b
-          ? recentGiftsB
-          : recentGiftsA;
-      // Repeats of one gift add up in one row, so its count and coins are right.
-      final i = recent.indexWhere(
-        (g) =>
-            g.giftId == event.giftId &&
-            (_idsMatch(g.senderId, event.senderId) ||
-                g.senderId == event.senderId),
-      );
-      recent.insert(0, i < 0 ? event : event.plus(recent.removeAt(i)));
-      if (recent.length > 2) recent.removeRange(2, recent.length);
+    // A score message has these points in its score already.
+    if (source != PkGiftSource.scoreUpdate) {
+      if (event.targetSide == PkBattleSide.a) {
+        sideAGifted.value += event.pkPoints;
+      } else if (event.targetSide == PkBattleSide.b) {
+        sideBGifted.value += event.pkPoints;
+      }
     }
+    _showGiftRow(event);
     _bumpTopGifter(
       side: event.targetSide,
       userId: event.senderId,
@@ -2104,10 +2204,31 @@ class PkV1Controller extends GetxController {
       );
     }
     unawaited(_playPkHostCoinFlyAfterGift(event));
-    // Keep banner visible briefly for the in-room PK stage toast.
+  }
+
+  /// Puts a gift in its team's rows, and on the camera on short stages.
+  void _showGiftRow(PkGiftEvent event) {
+    lastGift.value = event;
+    // Keep it up briefly.
     Future<void>.delayed(const Duration(seconds: 4), () {
       if (identical(lastGift.value, event)) lastGift.value = null;
     });
+    if (event.targetSide == PkBattleSide.none) return;
+    for (final sender in {'', event.senderId}) {
+      _lastGiftAt[_giftAtKey(event.targetSide, sender)] = DateTime.now();
+    }
+    final recent = event.targetSide == PkBattleSide.b
+        ? recentGiftsB
+        : recentGiftsA;
+    // Repeats of one gift add up in one row, so its count and coins are right.
+    final i = recent.indexWhere(
+      (g) =>
+          g.giftId == event.giftId &&
+          (_idsMatch(g.senderId, event.senderId) ||
+              g.senderId == event.senderId),
+    );
+    recent.insert(0, i < 0 ? event : event.plus(recent.removeAt(i)));
+    if (recent.length > 2) recent.removeRange(2, recent.length);
   }
 
   /// Socket gifts can arrive with only an id; the catalog has the rest.
@@ -2431,16 +2552,41 @@ class PkV1Controller extends GetxController {
     final mapped = _roomScores(data);
     final gift = data['lastGift'] ?? data['last_gift'];
     if (gift is Map) {
-      final room = (gift['receiver_room_id'] ?? gift['receiverRoomId'] ?? '')
-          .toString();
-      mapped['lastGift'] = {
-        ...gift.map((k, v) => MapEntry(k.toString(), v)),
-        if (gift['targetSide'] == null && gift['target_side'] == null)
-          'targetSide': pkSideToApi(_sideOfRoom(room)),
-      };
+      mapped['lastGift'] = gift;
     }
     mapped['remainingSeconds'] = data['remainingSeconds'];
     _handleScoreUpdate(mapped);
+  }
+
+  /// A gift from the server, on the right team. The room or host it was sent to
+  /// comes before "A" or "B", which can be the other way round on this phone.
+  PkGiftEvent _giftFrom(Map<dynamic, dynamic> raw) {
+    final data = raw.map((k, v) => MapEntry(k.toString(), v));
+    final receiver = data['receiver'];
+    if (receiver is Map) data['receiverMapId'] = receiver['id'];
+    String read(List<String> keys) => keys
+        .map((k) => data[k])
+        .whereType<Object>()
+        .where((v) => v is! Map)
+        .map((v) => v.toString().trim())
+        .firstWhere((v) => v.isNotEmpty, orElse: () => '');
+    final event = PkGiftEvent.fromJson(data);
+    final side = sideOfHost(
+      read(const [
+        'receiver_id',
+        'receiverId',
+        'target_host_id',
+        'targetHostId',
+        'receiverMapId',
+      ]),
+      roomId: read(const [
+        'receiver_room_id',
+        'receiverRoomId',
+        'target_room_id',
+        'targetRoomId',
+      ]),
+    );
+    return side == PkBattleSide.none ? event : event.onSide(side);
   }
 
   PkBattleSide _sideOfRoom(String roomId) {
@@ -2554,7 +2700,7 @@ class PkV1Controller extends GetxController {
       case 'PK_GIFT_RECEIVED':
         try {
           _presentPkGift(
-            PkGiftEvent.fromJson(data),
+            _giftFrom(data),
             source: PkGiftSource.giftEvent,
           );
         } catch (e) {
@@ -2742,6 +2888,8 @@ class PkV1Controller extends GetxController {
   void _handleScoreUpdate(Map<String, dynamic> data) {
     // The scores the winner was picked from stay on screen.
     if (_resultHandled) return;
+    final beforeA = scoreA.value;
+    final beforeB = scoreB.value;
     void raiseA(dynamic v) => _raiseScore(PkBattleSide.a, _toInt(v));
     void raiseB(dynamic v) => _raiseScore(PkBattleSide.b, _toInt(v));
     final sideA = data['sideA'] ?? data['side_a'];
@@ -2862,9 +3010,13 @@ class PkV1Controller extends GetxController {
     final giftRaw = data['lastGift'] ?? data['last_gift'] ?? data['gift'];
     if (giftRaw is Map) {
       try {
-        final event = PkGiftEvent.fromJson(
-          Map<String, dynamic>.from(giftRaw),
-        );
+        var event = _giftFrom(giftRaw);
+        // No team named: it is the one whose score just rose.
+        final roseA = scoreA.value > beforeA;
+        if (event.targetSide == PkBattleSide.none &&
+            roseA != scoreB.value > beforeB) {
+          event = event.onSide(roseA ? PkBattleSide.a : PkBattleSide.b);
+        }
         if (event.giftId.isNotEmpty || event.giftName.isNotEmpty) {
           _presentPkGift(event, source: PkGiftSource.scoreUpdate);
         }
