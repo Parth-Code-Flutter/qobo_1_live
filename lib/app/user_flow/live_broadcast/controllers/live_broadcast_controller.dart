@@ -317,6 +317,7 @@ class LiveBroadcastController extends GetxController {
     joinApprovalRequired.value = JoinApprovalService.isApprovalRequired(
       _roomData,
     );
+    _applyRoomRunner(_roomData);
     _hydrateHostProfile();
     if (isLiveStreamingSession) {
       final seeded = ZegoLiveIdUtils.sanitizeUserId(receiverId.value);
@@ -463,6 +464,86 @@ class LiveBroadcastController extends GetxController {
     }
   }
 
+  /// The server keeps an audio room open under its admin when the host leaves.
+  /// Until it says so, only the host runs the room and ending is the only exit.
+  final adminCanRunRoom = false.obs;
+
+  /// The host left and an admin runs the room.
+  final hostAway = false.obs;
+
+  var _hostPresenceKnown = false;
+
+  /// Admins in the room now, on a seat or on the floor.
+  final roomAdminIds = <String>[].obs;
+
+  /// This user is the admin in charge while the host is away.
+  bool get isActingHost =>
+      hostAway.value && !isHost.value && isCurrentUserRoomAdmin;
+
+  bool get _answersSeatRequests => isHost.value || isActingHost;
+
+  /// Somebody other than this user and the host is admin here.
+  bool get hasOtherRoomAdmin {
+    final myId = _currentUserId();
+    final hostId = _resolvedHostId();
+    bool isOther(String id) =>
+        id.trim().isNotEmpty &&
+        !_userIdsMatch(id, myId) &&
+        !_userIdsMatch(id, hostId);
+    return roomAdminIds.any(isOther) ||
+        audioRoomSeats.any(
+          (seat) =>
+              seat.occupied &&
+              seat.isAdmin &&
+              !seat.isHost &&
+              isOther(seat.userId),
+        );
+  }
+
+  /// The host can go and leave the room to an admin.
+  bool get canLeaveRoomToAdmin =>
+      isAudioRoom &&
+      isHost.value &&
+      adminCanRunRoom.value &&
+      !isInRoomPkActive &&
+      hasOtherRoomAdmin;
+
+  /// Zego ends a call once everybody else has left. An audio room that its
+  /// admin can run stays open: the server says when it is over.
+  bool get staysWhenAlone =>
+      isAudioRoom && adminCanRunRoom.value && !_exitReported;
+
+  void _applyRoomRunner(dynamic data) {
+    if (data is! Map || !isAudioRoom) return;
+    if (data['adminCanRunRoom'] is bool) {
+      adminCanRunRoom.value = data['adminCanRunRoom'] == true;
+    }
+    if (!adminCanRunRoom.value) return;
+    final admins = data['adminIds'];
+    if (admins is List) {
+      roomAdminIds.assignAll(admins.map((id) => id.toString().trim()));
+    }
+    // The host came back through the room list, which opens it as a guest.
+    if (data['currentUserIsHost'] == true && !isHost.value) {
+      isHost.value = true;
+      _startSeatRequestPolling();
+    }
+    if (data['hostPresent'] is! bool) return;
+    final away = data['hostPresent'] == false && !isHost.value;
+    final isFirst = !_hostPresenceKnown;
+    _hostPresenceKnown = true;
+    if (away == hostAway.value) return;
+    hostAway.value = away;
+    // Joining a room whose host is already away is not news.
+    if (isFirst) return;
+    _showRoomToast(
+      away ? 'Host left' : 'Host is back',
+      away
+          ? 'The room stays open with its admin.'
+          : 'The host is running the room again.',
+    );
+  }
+
   Timer? _seatRequestPollTimer;
   final Set<String> _promptedSeatRequestIds = <String>{};
   void Function(Map<String, dynamic>)? _seatRequestSocketListener;
@@ -472,11 +553,11 @@ class LiveBroadcastController extends GetxController {
   void Function(String event, Map<String, dynamic> data)? _seatLockSocketListener;
 
   void _startSeatRequestPolling() {
-    if (!isHost.value) return;
+    if (!_answersSeatRequests) return;
     _seatRequestPollTimer?.cancel();
     unawaited(_pollPendingSeatRequests(showDialogForNew: true));
     _seatRequestPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (_exitReported || !isHost.value) {
+      if (_exitReported || !_answersSeatRequests) {
         _stopSeatRequestPolling();
         return;
       }
@@ -490,7 +571,7 @@ class LiveBroadcastController extends GetxController {
   }
 
   Future<void> _pollPendingSeatRequests({bool showDialogForNew = false}) async {
-    if (!isHost.value || _exitReported) return;
+    if (!_answersSeatRequests || _exitReported) return;
     final apiRoomId = audioRoomApiId.trim();
     if (apiRoomId.isEmpty) return;
 
@@ -536,6 +617,10 @@ class LiveBroadcastController extends GetxController {
   void _applySeatsMeta(dynamic data) {
     if (data is! Map) return;
     final map = Map<String, dynamic>.from(data);
+    _applyRoomRunner(map);
+    if (isActingHost && _seatRequestPollTimer == null) {
+      _startSeatRequestPolling();
+    }
 
     final hostId =
         map['host_id']?.toString().trim() ??
@@ -582,7 +667,7 @@ class LiveBroadcastController extends GetxController {
           .where((e) => e.requestId.isNotEmpty)
           .toList();
       pendingSeatRequests.assignAll(parsed);
-      if (isHost.value) {
+      if (_answersSeatRequests) {
         for (final item in parsed) {
           if (_promptedSeatRequestIds.contains(item.requestId)) continue;
           _promptedSeatRequestIds.add(item.requestId);
@@ -1791,7 +1876,8 @@ class LiveBroadcastController extends GetxController {
         }
         return;
       }
-      await ZegoUIKit().leaveRoom();
+      // Without an answer the closed room would stay on screen.
+      await ZegoUIKit().leaveRoom().timeout(const Duration(seconds: 3));
     } catch (_) {}
   }
 
@@ -3207,7 +3293,7 @@ class LiveBroadcastController extends GetxController {
   bool get isGroupCallRoom => isAudioVideoRoom;
 
   /// True when the logged-in user occupies a mic seat marked admin by
-  /// `GET /api/room/seats` (`isAdmin: true`).
+  /// `GET /api/room/seats` (`isAdmin: true`), or is listed in its `adminIds`.
   bool get isCurrentUserRoomAdmin {
     final myId = _currentUserId();
     if (myId.isEmpty) return false;
@@ -3215,7 +3301,7 @@ class LiveBroadcastController extends GetxController {
       if (!seat.occupied || !seat.isAdmin) continue;
       if (_userIdsMatch(seat.userId, myId)) return true;
     }
-    return false;
+    return roomAdminIds.any((id) => _userIdsMatch(id, myId));
   }
 
   /// Host or room admin — can mute/kick/manage members and change background.
@@ -3271,6 +3357,8 @@ class LiveBroadcastController extends GetxController {
       final id = seat.userId.trim();
       if (id.isEmpty) continue;
       if (!seat.occupied) continue;
+      // The host's seat is kept for them, but they are not here.
+      if (hostAway.value && seat.isHost) continue;
       if (exclude.isNotEmpty && _userIdsMatch(id, exclude)) continue;
       if (ids.any((existing) => _userIdsMatch(existing, id))) continue;
       ids.add(id);
@@ -6711,6 +6799,10 @@ class LiveBroadcastController extends GetxController {
         isShowLoader: false,
       );
       if (_isApiSuccess(response)) {
+        if (_roomEndedOnServer(response?['data'])) {
+          await forceClosedByPortal(reason: 'This room has ended.');
+          return;
+        }
         final seats = _parseAudioSeats(response?['data']);
         _setAudioRoomSeats(
           seats.isNotEmpty ? seats : _buildFallbackAudioSeats(),
@@ -6744,6 +6836,17 @@ class LiveBroadcastController extends GetxController {
     } finally {
       isLoadingAudioSeats.value = false;
     }
+  }
+
+  /// Covers a missed `room_closed` event.
+  bool _roomEndedOnServer(dynamic data) {
+    if (!staysWhenAlone || isHost.value || data is! Map) return false;
+    final room = data['room'];
+    final status = data['roomStatus'] ?? (room is Map ? room['status'] : null);
+    return const [
+      'ended',
+      'closed',
+    ].contains(status?.toString().trim().toLowerCase());
   }
 
   /// Polls seat API to detect when the current viewer was kicked/removed.
@@ -7663,7 +7766,8 @@ class LiveBroadcastController extends GetxController {
         if (!exists) {
           pendingSeatRequests.insert(0, req);
         }
-        if (isHost.value && !_promptedSeatRequestIds.contains(req.requestId)) {
+        if (_answersSeatRequests &&
+            !_promptedSeatRequestIds.contains(req.requestId)) {
           _promptedSeatRequestIds.add(req.requestId);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             unawaited(showSeatRequestHostDialog(req));
@@ -8663,12 +8767,101 @@ class LiveBroadcastController extends GetxController {
       }
       return;
     }
+    if (isActingHost) {
+      unawaited(_confirmActingHostExit());
+      return;
+    }
+    _leaveAsGuest();
+  }
+
+  void _leaveAsGuest() {
+    if (_exitReported) return;
     _stopSeatRefreshPolling();
     unawaited(_reportAudioVideoRoomExit());
     Get.back();
   }
 
+  /// The admin runs the room now, so the last one to go closes it.
+  Future<void> _confirmActingHostExit() async {
+    final canLeave = hasOtherRoomAdmin;
+    final choice = await CommonAppDialog.showGet<String>(
+      title: canLeave ? 'Leave audio room?' : 'End audio room?',
+      message: canLeave
+          ? 'The host is away. Another admin can keep the room open, or you '
+                'can end it for everyone.'
+          : 'The host is away and you are the only admin. Leaving will end '
+                'the room for everyone.',
+      icon: Icons.meeting_room_rounded,
+      iconAccent: AdminAgencyUi.rose,
+      actions: [
+        if (canLeave)
+          const CommonAppDialogAction(
+            label: 'Leave Room',
+            isPrimary: true,
+            result: 'leave',
+          )
+        else
+          const CommonAppDialogAction(label: 'Cancel'),
+        const CommonAppDialogAction(
+          label: 'End Room',
+          isDestructive: true,
+          result: 'end',
+        ),
+        if (canLeave) const CommonAppDialogAction(label: 'Cancel'),
+      ],
+    );
+    if (choice == 'leave') _leaveAsGuest();
+    if (choice == 'end') await endRoomForEveryone();
+  }
+
+  Future<void> _confirmLeaveRoomToAdmin() async {
+    final choice = await CommonAppDialog.showGet<String>(
+      title: 'Leave audio room?',
+      message:
+          'Your admin can keep the room open while you are away, or you can '
+          'end it for everyone.',
+      icon: Icons.meeting_room_rounded,
+      iconAccent: AdminAgencyUi.rose,
+      actions: const [
+        CommonAppDialogAction(
+          label: 'Leave Room',
+          isPrimary: true,
+          result: 'leave',
+        ),
+        CommonAppDialogAction(
+          label: 'End Room',
+          isDestructive: true,
+          result: 'end',
+        ),
+        CommonAppDialogAction(label: 'Cancel'),
+      ],
+    );
+    if (choice == 'leave') await leaveRoomToAdmin();
+    if (choice == 'end') await endRoomForEveryone();
+  }
+
+  /// The host goes, the room stays open with its admin.
+  Future<void> leaveRoomToAdmin() async {
+    if (_exitReported) return;
+    final response = await _roomRepo.leaveRoomToAdmin(roomId: audioRoomApiId);
+    if (_exitReported || isClosed) return;
+    if (!_isApiSuccess(response)) {
+      // The admin may have just left. Nothing is closed without asking.
+      _showRoomApiError('Leave room', response, 'Unable to leave this room.');
+      unawaited(loadAudioRoomSeats());
+      return;
+    }
+    _hostEndConfirmed = true;
+    _exitReported = true;
+    _stopSeatRefreshPolling();
+    Get.back();
+  }
+
   void confirmEndRoom() {
+    if (canLeaveRoomToAdmin) {
+      unawaited(_confirmLeaveRoomToAdmin());
+      return;
+    }
     final isVideo = isVideoRoom;
     final title = isVideo ? 'End video room?' : 'End audio room?';
     final body = isVideo
@@ -8903,6 +9096,9 @@ class LiveBroadcastController extends GetxController {
       roomId: backendRoomId,
       isShowLoader: true,
     );
+
+    // `room_closed` can arrive before this reply and has closed the page.
+    if (_exitReported) return;
 
     if (_isApiSuccess(response)) {
       _hostEndConfirmed = true;

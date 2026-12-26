@@ -335,7 +335,26 @@ class RoomRepo {
     return ApiResponseUtils.tryDecodeMap(response.body);
   }
 
-  /// Calls `POST /api/room/end` to end a host room.
+  /// Calls `POST /api/room/leave` for a host whose admin keeps the room open.
+  Future<Map<String, dynamic>?> leaveRoomToAdmin({
+    required String roomId,
+    bool isShowLoader = true,
+  }) async {
+    final response = await _apiService.postRequest(
+      endPoint: RoomEndpoints.leaveRoom,
+      requestModel: <String, dynamic>{
+        'room_id': roomId,
+        'keep_room_open': true,
+      },
+      isShowLoader: isShowLoader,
+    );
+
+    if (response == null) return null;
+    return ApiResponseUtils.tryDecodeMap(response.body);
+  }
+
+  /// Calls `POST /api/room/end` to end a room: its host, or its admin while the
+  /// host is away.
   Future<Map<String, dynamic>?> endRoom({
     required String roomId,
     bool isShowLoader = false,

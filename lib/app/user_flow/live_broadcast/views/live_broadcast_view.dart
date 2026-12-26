@@ -2033,6 +2033,11 @@ class _StableZegoGroupCallState extends State<_StableZegoGroupCall> {
             },
             onCallEnd: (event, defaultAction) {
               if (!controller.canProcessGroupCallEnd) return;
+              // Everybody else left. The admin still runs this room.
+              if (event.reason == call.ZegoCallEndReason.remoteHangUp &&
+                  controller.staysWhenAlone) {
+                return;
+              }
               if (widget.shouldReportExit(event.reason)) {
                 controller.reportRoomExit();
               }

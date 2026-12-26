@@ -5778,7 +5778,8 @@ class _HostSpotlight extends GetView<LiveBroadcastController> {
       final name = seat?.name ?? controller.hostName.value;
       final avatarSize = size * (64 / 112);
       final userId = seat?.userId ?? '';
-      final muted = seat?.isMuted ?? false;
+      final away = controller.hostAway.value;
+      final muted = away || (seat?.isMuted ?? false);
 
       Widget frame(bool speaking) {
         return Stack(
@@ -5873,13 +5874,17 @@ class _HostSpotlight extends GetView<LiveBroadcastController> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.mic_rounded,
+                      away ? Icons.mic_off_rounded : Icons.mic_rounded,
                       size: compact ? 13 : 15,
                       color: const Color(0xFF3A1600),
                     ),
                     const SizedBox(width: 3),
                     Text(
-                      speaking ? 'Speaking' : 'Host',
+                      away
+                          ? 'Host away'
+                          : speaking
+                          ? 'Speaking'
+                          : 'Host',
                       style: TextStyles.kBoldPoppins(
                         colors: const Color(0xFF3A1600),
                         fontSize: compact ? 12 : 14,
