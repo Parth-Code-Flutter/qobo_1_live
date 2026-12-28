@@ -220,10 +220,19 @@ class CallHostCard extends StatelessWidget {
   }
 
   Widget _button(String label, IconData icon, Color color, ChatCallType type) {
-    final call = onCall;
+    final isVideo = type == ChatCallType.video;
+    final call = (isVideo ? host.acceptsVideo : host.acceptsVoice)
+        ? onCall
+        : null;
+    final rate = isVideo ? host.videoRate : host.voiceRate;
+    final price = rate == null
+        ? null
+        : '${rate.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}'
+              ' ${rate == 1 ? 'coin' : 'coins'}/sec';
     return Expanded(
       child: Semantics(
         label: '$label ${host.name}',
+        value: price,
         button: true,
         enabled: call != null,
         excludeSemantics: true,
@@ -235,7 +244,7 @@ class CallHostCard extends StatelessWidget {
             // Greyed out, it still must not open the room.
             onTap: () => call?.call(type),
             child: Container(
-              height: 38,
+              height: 42,
               padding: const EdgeInsets.symmetric(horizontal: 6),
               alignment: Alignment.center,
               child: FittedBox(
@@ -244,10 +253,20 @@ class CallHostCard extends StatelessWidget {
                   children: [
                     Icon(icon, size: 17, color: Colors.white),
                     const SizedBox(width: 5),
-                    SemiBoldText(
-                      text: label,
-                      fontSize: TextStyles.k12FontSize,
-                      color: Colors.white,
+                    Column(
+                      children: [
+                        SemiBoldText(
+                          text: label,
+                          fontSize: TextStyles.k12FontSize,
+                          color: Colors.white,
+                        ),
+                        if (price != null)
+                          AppText(
+                            text: price,
+                            fontSize: 9,
+                            color: Colors.white,
+                          ),
+                      ],
                     ),
                   ],
                 ),

@@ -110,6 +110,10 @@ class CallsTabController extends CallController with WidgetsBindingObserver {
       'name': host.name,
       'avatar': host.avatar,
       'countryCode': host.room['countryCode'],
+      'acceptsVoiceCall': host.acceptsVoice,
+      'acceptsVideoCall': host.acceptsVideo,
+      'voiceCoinsPerSecond': host.voiceRate,
+      'videoCoinsPerSecond': host.videoRate,
     },
     callType: type,
   );
@@ -205,8 +209,8 @@ class CallsTabController extends CallController with WidgetsBindingObserver {
     }
   }
 
-  /// The room lists do not say who is in a PK battle yet, so each room is
-  /// asked, a few at a time. Once they send `isPkActive`, nothing is asked.
+  /// The lists say who is in a PK battle. A room without `isPkActive`, from an
+  /// older server, is asked instead, a few at a time.
   Future<void> _findBattles(int request, List<CallHost> found) async {
     bool isOld() => isClosed || request != _hostsRequest;
     final inBattle = {

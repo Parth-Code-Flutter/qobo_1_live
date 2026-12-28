@@ -80,6 +80,18 @@ class CallHost {
   /// As the server sent it, for joining.
   final Map<String, dynamic> room;
 
+  bool get acceptsVoice => room['acceptsVoiceCall'] != false;
+  bool get acceptsVideo => room['acceptsVideoCall'] != false;
+
+  /// What the caller pays; null when the server did not say.
+  double? get voiceRate => _rate(room['voiceCoinsPerSecond']);
+  double? get videoRate => _rate(room['videoCoinsPerSecond']);
+
+  static double? _rate(dynamic value) {
+    final rate = double.tryParse('$value');
+    return rate != null && rate > 0 ? rate : null;
+  }
+
   static CallCategory categoryOf(
     dynamic type, {
     required CallCategory orElse,

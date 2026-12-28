@@ -57,6 +57,7 @@ _Json _call(
 class _Calls extends CallRepo {
   List<_Json> history = [];
   bool online = true;
+  _Json? reply = {'statusCode': 0, 'message': 'She is offline.'};
   final started = <String>[];
   final filters = <String>[];
 
@@ -100,7 +101,7 @@ class _Calls extends CallRepo {
     bool isShowLoader = true,
   }) async {
     started.add('$calleeUserId/$callType');
-    return {'statusCode': 0, 'message': 'She is offline.'};
+    return reply;
   }
 }
 
@@ -556,6 +557,109 @@ void main() {
     expect(opened, isEmpty);
   });
 
+  testWidgets('the lists as the server documents them', (tester) async {
+    // From CALLS_TAB_API_CHANGES_MOBILE_GUIDE.md, 2026-12-28.
+    const settings = {
+      'acceptsVoiceCall': true,
+      'acceptsVideoCall': true,
+      'voiceCoinsPerSecond': 0.5,
+      'videoCoinsPerSecond': 1.0,
+    };
+    rooms.lists['audio'] = [
+      {
+        'id': 'room-uuid',
+        'room_id': 'room-uuid',
+        'roomId': 'room-uuid',
+        'title': 'Evening Hangout',
+        'type': 'audio',
+        'status': 'active',
+        'hostId': 'host-uuid',
+        'hostName': 'Neha',
+        'host': {'id': 'host-uuid', 'name': 'Neha'},
+        'zegoLiveId': 'live_abc123_1798400000',
+        'liveStreamingId': 'live_abc123_1798400000',
+        'viewerCount': 4,
+        'listenerCount': 2,
+        'isPkActive': true,
+        ...settings,
+      },
+    ];
+    rooms.lists['live'] = [
+      {
+        'id': 'ls_xyz789',
+        'dbId': 'stream-uuid',
+        'liveStreamingId': 'ls_xyz789',
+        'zegoLiveId': 'ls_xyz789',
+        'name': 'Tara Live',
+        'status': 'live',
+        'hostId': 'host-2',
+        'hostName': 'Tara',
+        'viewerCount': 12,
+        'isPkActive': false,
+        ...settings,
+        'acceptsVideoCall': false,
+      },
+    ];
+    await show(tester);
+    expect(names(), ['Tara', 'Neha']);
+    expect(pk.asked, isEmpty);
+    expect(find.text('Live Stream | 12 watching'), findsOneWidget);
+    expect(find.text('Live Audio Room | 4 listening'), findsOneWidget);
+    expect(find.text('0.5 coins/sec'), findsNWidgets(2));
+    expect(find.text('1 coin/sec'), findsNWidgets(2));
+
+    // Tara turned video calls off.
+    await tester.tap(find.text('Video Call').first);
+    await tester.pumpAndSettle();
+    expect(api.started, isEmpty);
+    await tester.tap(find.text('Audio Call').first);
+    await tester.pumpAndSettle();
+    expect(api.started, ['host-2/voice']);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    calls.category.value = CallCategory.pk;
+    await tester.pumpAndSettle();
+    expect(names(), ['Neha']);
+  });
+
+  testWidgets('a 409 shows the server message and is not sent again', (
+    tester,
+  ) async {
+    goLive();
+    await show(tester);
+    final sent = <String>[];
+    await http.runWithClient(
+      () async {
+        final reply = await CallRepo().startDirectCall(
+          calleeUserId: 'u-Neha',
+          callType: 'voice',
+        );
+        api.reply = reply;
+      },
+      () => MockClient((request) async {
+        sent.add(request.url.path);
+        return http.Response(
+          jsonEncode({
+            'success': false,
+            'message': 'Neha is live right now. Try again later.',
+          }),
+          409,
+        );
+      }),
+    );
+    expect(sent, ['/api/call/start']);
+    await tester.tap(find.text('Audio Call').first);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Neha is live right now. Try again later.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+    expect(calls.isStartingCall.value, isFalse);
+  });
+
   testWidgets('history and search rows open the profile', (tester) async {
     api.history = [_call('1', 'Asha')];
     await showHistory(tester);
@@ -580,7 +684,11 @@ void main() {
       _call('9', 'A very long display name here', status: 'missed'),
     ];
     rooms.lists['live'] = [
-      _room('s1', 'A very long display name here', viewers: 1234567),
+      {
+        ..._room('s1', 'A very long display name here', viewers: 1234567),
+        'voiceCoinsPerSecond': 12.25,
+        'videoCoinsPerSecond': 24.5,
+      },
     ];
     await show(tester, size: const Size(320, 568), textScale: 1.3);
     expect(find.text('Audio Call'), findsOneWidget);
