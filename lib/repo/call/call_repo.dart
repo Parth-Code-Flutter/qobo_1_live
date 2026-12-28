@@ -103,8 +103,9 @@ class CallRepo {
 
   /// `POST /api/call/end`
   ///
-  /// When [durationSeconds] > 0 the backend auto-runs calling charge (50/50
-  /// split) — do not also call [CallingRepo.chargeCall] for the same session.
+  /// When [durationSeconds] > 0 the backend charges the call, once per
+  /// [callId], and gives both phones the same `billing`. Do not also call
+  /// [CallingRepo.chargeCall] for the same session.
   Future<Map<String, dynamic>?> endDirectCall({
     required String callId,
     required String reason, // user_hangup | missed | rejected | cancelled

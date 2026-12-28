@@ -10,7 +10,6 @@ import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/generated/locales.g.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_button.dart';
-import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_spaces.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_text_field.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
@@ -246,8 +245,7 @@ class _UserBasicProfileViewState extends State<UserBasicProfileView> {
           Spacing.v(14),
           _ageField(context),
           Spacing.v(14),
-          _coinsPerSecondField(),
-          Spacing.v(18),
+          Spacing.v(4),
           _genderField(),
         ],
       ),
@@ -706,47 +704,6 @@ class _UserBasicProfileViewState extends State<UserBasicProfileView> {
           colorFilter: const ColorFilter.mode(
             kColorProfileChipPinkStart,
             BlendMode.srcIn,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _coinsPerSecondField() {
-    return AppTextField(
-      controller: controller.coinsPerSecondController,
-      validator: controller.validateCoinsPerSecond,
-      labelText: 'Call rate',
-      hintText: 'Coins per second',
-      fillColor: _fieldColor,
-      borderColor: _softBorder,
-      inputBorderRadius: BorderRadius.circular(14),
-      labelStyle: TextStyles.kSemiBoldPoppins(
-        fontSize: TextStyles.k12FontSize,
-        colors: kColorText,
-      ),
-      hintStyle: TextStyles.kRegularPoppins(
-        fontSize: TextStyles.k14FontSize,
-        colors: kColorHint,
-      ),
-      textInputAction: TextInputAction.next,
-      textInputType: const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: [
-        FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-      ],
-      prefix: Padding(
-        padding: EdgeInsets.only(left: 14, right: 12),
-        child: AppCoinIcon(size: 20, color: kColorProfileChipOrangeStart),
-      ),
-      suffix: Padding(
-        padding: const EdgeInsets.only(right: 10),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: AppText(
-            text: 'coins per second',
-            fontSize: TextStyles.k10FontSize,
-            color: kColorHint,
-            maxLines: 1,
           ),
         ),
       ),

@@ -14,10 +14,11 @@ class CallingRepo {
   /// Caller pays 1800 coins a minute: 1000 for the host, 800 for the company
   /// (see `CallPricing`). Prefer settling via
   /// [CallRepo.endDirectCall] when a server `callId` exists — backend runs
-  /// charge automatically on end.
+  /// charge automatically on end. The server charges one [callId] only once.
   Future<Map<String, dynamic>?> chargeCall({
     required String hostId,
     required int durationSeconds,
+    String? callId,
     bool isShowLoader = false,
   }) async {
     final body = <String, dynamic>{
@@ -26,6 +27,10 @@ class CallingRepo {
       // Legacy snake_case fallbacks for older backends.
       'host_id': hostId.trim(),
       'duration_seconds': durationSeconds,
+      if (callId != null && callId.trim().isNotEmpty) ...{
+        'callId': callId.trim(),
+        'call_id': callId.trim(),
+      },
     };
 
     var response = await _apiService.postRequest(

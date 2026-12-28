@@ -11,6 +11,7 @@ import 'package:qobo_one_live/utils/geo/country_flag_utils.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 
 import '../controllers/discover_tab_controller.dart';
 
@@ -374,19 +375,14 @@ class DiscoverUserPreviewSheet extends StatelessWidget {
           color: kColorWhite.withValues(alpha: 0.12),
         ),
         Expanded(child: _statTile('Following', '${user.followingCount}')),
-        if (user.coinsPerSecond > 0) ...[
-          Container(
-            width: 1,
-            height: 34,
-            color: kColorWhite.withValues(alpha: 0.12),
-          ),
-          Expanded(
-            child: _statTile(
-              'Coins/s',
-              user.coinsPerSecond.toStringAsFixed(0),
-            ),
-          ),
-        ],
+        Container(
+          width: 1,
+          height: 34,
+          color: kColorWhite.withValues(alpha: 0.12),
+        ),
+        Expanded(
+          child: _statTile('Coins/min', '${CallPricing.callerPerMinute}'),
+        ),
       ],
     );
   }

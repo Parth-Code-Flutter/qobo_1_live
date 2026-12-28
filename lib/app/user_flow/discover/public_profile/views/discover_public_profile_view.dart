@@ -12,6 +12,7 @@ import 'package:qobo_one_live/utils/app_widgets/profile_background_media.dart';
 import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 
 import '../controllers/discover_public_profile_controller.dart';
 
@@ -400,19 +401,17 @@ class DiscoverPublicProfileView
                               icon: Icons.person_outline_rounded,
                             ),
                           ),
-                          if (user.coinsPerSecond > 0) ...[
-                            Spacing.h8,
-                            Expanded(
-                              child: _statPill(
-                                '${user.coinsPerSecond.toStringAsFixed(0)}/s',
-                                'Coins',
-                                leading: AppCoinIcon(
-                                  size: 14,
-                                  color: const Color(0xFFFF9AD5),
-                                ),
+                          Spacing.h8,
+                          Expanded(
+                            child: _statPill(
+                              '${CallPricing.callerPerMinute}',
+                              'Call/min',
+                              leading: AppCoinIcon(
+                                size: 14,
+                                color: const Color(0xFFFF9AD5),
                               ),
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ],

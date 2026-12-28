@@ -1,13 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:qobo_one_live/app/user_flow/messages/chat_voice_call/controllers/chat_voice_call_controller.dart';
 import 'package:qobo_one_live/repo/call/call_repo.dart';
+import 'package:qobo_one_live/repo/calling/calling_repo.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
+import 'package:qobo_one_live/services/chat/call_wallet_check.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/call_pricing.dart';
@@ -45,6 +50,9 @@ class _Service extends ChatCallService {
 class _Calls extends CallRepo {
   final ended = <int?>[];
 
+  /// Replies in order; then an empty success.
+  final replies = <_Json?>[];
+
   @override
   Future<_Json?> endDirectCall({
     required String callId,
@@ -54,12 +62,14 @@ class _Calls extends CallRepo {
     bool isShowLoader = false,
   }) async {
     ended.add(durationSeconds);
+    if (replies.isNotEmpty) return replies.removeAt(0);
     return {'statusCode': 1, 'data': <String, dynamic>{}};
   }
 }
 
 class _Wallet extends EconomyRepo {
   int coins = 100000;
+  int diamonds = 500;
   bool fails = false;
 
   @override
@@ -67,7 +77,7 @@ class _Wallet extends EconomyRepo {
       ? null
       : {
           'statusCode': 1,
-          'data': {'coins': coins, 'diamonds': 500},
+          'data': {'coins': coins, 'diamonds': diamonds},
         };
 
   @override
@@ -93,6 +103,37 @@ void main() {
     expect(CallPricing.total(30, earned), 500);
     expect(CallPricing.perMinute(paid), '1800');
     expect(CallPricing.perMinute(earned), '1000');
+  });
+
+  test('rates are read in both spellings', () {
+    for (final data in [
+      {'coinsPerSecond': 30, 'hostCoinsPerSecond': 16.6667},
+      {'coins_per_second': 30, 'host_coins_per_second': 16.6667},
+    ]) {
+      final rates = CallPricing.ratesFrom(data);
+      expect(rates['coinsPerSecond'], 30);
+      expect(CallPricing.total(60, rates['earnCoinsPerSecond']), 1000);
+      expect(CallPricing.total(7200, rates['earnCoinsPerSecond']), 120000);
+    }
+  });
+
+  test('a call needs one paid minute', () async {
+    final wallet = _Wallet()..coins = 1799;
+    Future<String?> check([dynamic required]) =>
+        CallWalletCheck.problem(required: required, economyRepo: wallet);
+    expect(await check(), 'You need 1800 coins to call');
+    expect(await check(0), 'You need 1800 coins to call');
+    expect(await check(2000), 'You need 2000 coins to call');
+    wallet.coins = 1800;
+    expect(await check(), isNull);
+    wallet
+      ..coins = 0
+      ..diamonds = 5000;
+    expect(await check(), isNull, reason: 'the server decides');
+    wallet
+      ..diamonds = 0
+      ..fails = true;
+    expect(await check(), isNull, reason: 'unknown wallet');
   });
 
   group('call screen', () {
@@ -179,6 +220,63 @@ void main() {
       expect(calls.ended, [60]);
       expect(c.coinsBalance.value, 98200, reason: 'charged now');
       await close(tester);
+    });
+
+    testWidgets('a lost end reply is sent again and billing is shown', (
+      tester,
+    ) async {
+      calls.replies.addAll([
+        null,
+        {
+          'statusCode': 1,
+          'data': {
+            'callId': 'call-1',
+            'billing': {
+              'durationSeconds': 60,
+              'totalCoinsDeducted': 1800,
+              'hostEarnedDiamonds': 1000,
+              'platformCommission': 800,
+            },
+          },
+        },
+      ]);
+      final c = await open(tester, isCaller: true);
+      await at(tester, 60);
+      await c.finishCall(refreshInbox: false);
+      await tester.pump();
+      expect(calls.ended, [60, 60]);
+      expect(c.lastChargeTotalCoinsDeducted.value, 1800);
+      expect(c.lastChargeHostEarnedDiamonds.value, 1000);
+      await close(tester);
+    });
+
+    testWidgets('a call ends at 2 hours', (tester) async {
+      wallet.coins = 100000000;
+      await open(tester, isCaller: true);
+      await at(tester, 7190);
+      expect(calls.ended, isEmpty);
+      await at(tester, 7200);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls.ended, hasLength(1));
+      await close(tester);
+    });
+
+    testWidgets('the charge API names the call', (tester) async {
+      late _Json body;
+      await http.runWithClient(
+        () => CallingRepo().chargeCall(
+          hostId: 'h',
+          durationSeconds: 60,
+          callId: 'call-1',
+        ),
+        () => MockClient((request) async {
+          body = jsonDecode(request.body) as _Json;
+          return http.Response('{"statusCode":1}', 200);
+        }),
+      );
+      expect(body['callId'], 'call-1');
+      expect(body['durationSeconds'], 60);
     });
 
     testWidgets('the host sees 1000 a minute', (tester) async {

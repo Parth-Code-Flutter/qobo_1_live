@@ -7,6 +7,7 @@ import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/repo/call/call_api_utils.dart';
 import 'package:qobo_one_live/repo/call/call_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
+import 'package:qobo_one_live/services/chat/call_wallet_check.dart';
 import 'package:qobo_one_live/services/chat/chat_call_launcher.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/utils/api_image_utils.dart';
@@ -347,6 +348,13 @@ class CallController extends GetxController {
     isStartingCall.value = true;
     String? serverCallId;
     try {
+      final problem = await checkWallet(user['minWalletCoinsRequired']);
+      if (!context.mounted) return;
+      if (problem != null) {
+        await _showCallUnavailable(context, problem);
+        return;
+      }
+
       final response = await callRepo.startDirectCall(
         calleeUserId: userId,
         callType: isVideo ? 'video' : 'voice',
@@ -355,18 +363,9 @@ class CallController extends GetxController {
 
       if (!isCallModuleApiSuccess(response)) {
         if (context.mounted) {
-          await CommonAppDialog.show(
+          await _showCallUnavailable(
             context,
-            title: 'Call unavailable',
-            message: callModuleApiMessage(
-              response,
-              'Could not start call',
-            ),
-            icon: Icons.phone_disabled_rounded,
-            iconAccent: AdminAgencyUi.pink,
-            actions: const [
-              CommonAppDialogAction(label: 'Got it', isPrimary: true),
-            ],
+            callModuleApiMessage(response, 'Could not start call'),
           );
         }
         return;
@@ -419,6 +418,23 @@ class CallController extends GetxController {
       isStartingCall.value = false;
     }
   }
+
+  /// Overridden in tests.
+  @protected
+  Future<String?> checkWallet(dynamic required) =>
+      CallWalletCheck.problem(required: required);
+
+  Future<void> _showCallUnavailable(BuildContext context, String message) =>
+      CommonAppDialog.show(
+        context,
+        title: 'Call unavailable',
+        message: message,
+        icon: Icons.phone_disabled_rounded,
+        iconAccent: AdminAgencyUi.pink,
+        actions: const [
+          CommonAppDialogAction(label: 'Got it', isPrimary: true),
+        ],
+      );
 
   bool _hasRoomList(Map<String, dynamic>? response) {
     return response != null &&

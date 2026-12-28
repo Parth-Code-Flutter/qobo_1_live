@@ -899,7 +899,6 @@ class DiscoverTabController extends GetxController {
       peerAvatar: user.displayPicture,
       peerCountry: user.country,
       peerBio: user.bio,
-      coinsPerSecond: user.coinsPerSecond,
       callType: callType,
       recordCallHistory: false,
     );

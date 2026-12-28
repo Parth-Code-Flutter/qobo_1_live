@@ -12,6 +12,7 @@ import 'package:qobo_one_live/repo/call/call_repo.dart';
 import 'package:qobo_one_live/repo/chat/chat_repo.dart';
 import 'package:qobo_one_live/repo/chat/models/chat_room_model.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
+import 'package:qobo_one_live/services/chat/call_wallet_check.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/services/chat/chat_incoming_call_coordinator.dart';
 import 'package:qobo_one_live/services/chat/chat_session_service.dart';
@@ -84,6 +85,12 @@ abstract final class ChatCallLauncher {
       var resolvedServerCallId = serverCallId?.trim() ?? '';
       var effectiveCoinsPerSecond = coinsPerSecond;
       if (resolvedServerCallId.isEmpty) {
+        final problem = await CallWalletCheck.problem();
+        if (!context.mounted) return;
+        if (problem != null) {
+          await _showCallStartFailedDialog(context, problem);
+          return;
+        }
         final startResult = await _ensureBackendCallStarted(
           context: context,
           calleeUserId: targetId,

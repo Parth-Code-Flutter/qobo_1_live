@@ -8,6 +8,7 @@ import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 
 import '../models/social_user_card.dart';
 
@@ -955,12 +956,11 @@ class _MatchUserSheetBody extends StatelessWidget {
         (Icons.public_rounded, 'Country', user.country.trim()),
       if (user.gender.trim().isNotEmpty)
         (Icons.person_outline_rounded, 'Gender', user.gender.trim()),
-      if (user.coinsPerSecond > 0)
-        (
-          Icons.timer_outlined,
-          'Call rate',
-          '${_compactNumber(user.coinsPerSecond)} coins/sec',
-        ),
+      (
+        Icons.timer_outlined,
+        'Call rate',
+        '${CallPricing.callerPerMinute} coins/min',
+      ),
     ];
     return Container(
       width: double.infinity,

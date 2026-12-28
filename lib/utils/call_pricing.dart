@@ -11,6 +11,12 @@ abstract final class CallPricing {
 
   static const double callerPerSecond = callerPerMinute / 60;
 
+  /// Coins needed to start a call: one full minute.
+  static const int minimumToStart = callerPerMinute;
+
+  /// The server ends and charges every call at this length.
+  static const int maxCallSeconds = 2 * 60 * 60;
+
   /// The host's part of what the caller pays per second.
   static double hostRate(double callerRate) =>
       callerRate * hostPerMinute / callerPerMinute;
@@ -19,8 +25,8 @@ abstract final class CallPricing {
   static Map<String, dynamic> ratesFrom(dynamic data) => data is! Map
       ? const {}
       : {
-          'coinsPerSecond': data['coinsPerSecond'],
-          'earnCoinsPerSecond': data['hostCoinsPerSecond'],
+          'coinsPerSecond': data['coinsPerSecond'] ?? data['coins_per_second'],
+          'earnCoinsPerSecond': data['hostCoinsPerSecond'] ?? data['host_coins_per_second'],
         };
 
   /// Whole coins after [seconds]. The host's rate is not a whole number, so

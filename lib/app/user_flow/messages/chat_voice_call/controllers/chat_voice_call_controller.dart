@@ -1142,6 +1142,14 @@ class ChatVoiceCallController extends GetxController
     if (!_peerJoined || seconds <= _lastBillingAnimationSecond) return;
     _lastBillingAnimationSecond = seconds;
 
+    if (seconds >= CallPricing.maxCallSeconds) {
+      unawaited(
+        terminateActiveCallSession(
+          toastMessage: 'A call can last 2 hours, so it ended.',
+        ),
+      );
+    }
+
     // Caller spends; callee earns.
     if (isSpendingSide) {
       final total = CallPricing.total(seconds, coinsPerSecond.value);
@@ -1508,9 +1516,11 @@ class ChatVoiceCallController extends GetxController
 
     if (serverCallId.isNotEmpty) {
       _charged = true;
-      final endResponse = await _notifyBackendCallEnded(
-        durationSeconds: durationSeconds > 0 ? durationSeconds : null,
-      );
+      final seconds = durationSeconds > 0 ? durationSeconds : null;
+      // Safe to repeat: the server charges one call id only once.
+      final endResponse =
+          await _notifyBackendCallEnded(durationSeconds: seconds) ??
+          await _notifyBackendCallEnded(durationSeconds: seconds);
       final charge = CallingChargeParser.fromResponse(endResponse);
       if (charge != null && charge.hasBilling) {
         _applyChargeResult(charge);
@@ -1548,6 +1558,8 @@ class ChatVoiceCallController extends GetxController
       final response = await _callingRepo.chargeCall(
         hostId: hostId.value.trim(),
         durationSeconds: durationSeconds,
+        // No server id here, so the shared record id names the call.
+        callId: historyDocId.value,
         isShowLoader: false,
       );
       final charge = CallingChargeParser.fromResponse(response);
