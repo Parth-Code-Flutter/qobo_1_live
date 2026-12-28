@@ -45,6 +45,8 @@ class PkGiftDeduper {
       for (final echo in [PkGiftSource.giftEvent, PkGiftSource.scoreUpdate]) {
         _ownEchoes.putIfAbsent('${echo.name}|$key', () => []).add(now);
       }
+      // The reply names the same id as both events.
+      if (event.eventId.isNotEmpty) _eventIds.add(event.eventId);
       return true;
     }
 

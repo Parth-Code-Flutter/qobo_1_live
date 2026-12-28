@@ -316,6 +316,17 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('bought coins keep a call going too', (tester) async {
+      wallet
+        ..coins = 0
+        ..diamonds = 5000;
+      await open(tester, isCaller: true);
+      await at(tester, 60);
+      await tester.pump(const Duration(seconds: 3));
+      expect(calls.ended, isEmpty);
+      await close(tester);
+    });
+
     testWidgets('an unknown wallet never ends a call', (tester) async {
       wallet.fails = true;
       await open(tester, isCaller: true);

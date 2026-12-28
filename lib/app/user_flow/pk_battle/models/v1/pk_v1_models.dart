@@ -548,6 +548,9 @@ class PkGiftSendResult {
   final int pkPoints;
   final int scoreA;
   final int scoreB;
+
+  /// Coins gifted in this battle (`hostA_earnings`). The server's
+  /// `hostA_diamonds` is the 80% the host gets, so it is only a fallback.
   final int hostADiamonds;
   final int hostBDiamonds;
   final List<PkAudienceMember> topContributorsA;
@@ -565,35 +568,35 @@ class PkGiftSendResult {
       scoreA: _int(j, const ['scoreA', 'score_a']),
       scoreB: _int(j, const ['scoreB', 'score_b']),
       hostADiamonds: _int(j, const [
+            'hostA_earnings',
+            'hostAEarnings',
             'hostA_diamonds',
             'hostADiamonds',
             'host_a_diamonds',
-            'hostA_earnings',
-            'hostAEarnings',
           ]) > 0
           ? _int(j, const [
+              'hostA_earnings',
+              'hostAEarnings',
               'hostA_diamonds',
               'hostADiamonds',
               'host_a_diamonds',
-              'hostA_earnings',
-              'hostAEarnings',
             ])
-          : _int(sideA, const ['diamonds', 'earnings', 'totalDiamonds']),
+          : _int(sideA, const ['earnings', 'diamonds', 'totalDiamonds']),
       hostBDiamonds: _int(j, const [
+            'hostB_earnings',
+            'hostBEarnings',
             'hostB_diamonds',
             'hostBDiamonds',
             'host_b_diamonds',
-            'hostB_earnings',
-            'hostBEarnings',
           ]) > 0
           ? _int(j, const [
+              'hostB_earnings',
+              'hostBEarnings',
               'hostB_diamonds',
               'hostBDiamonds',
               'host_b_diamonds',
-              'hostB_earnings',
-              'hostBEarnings',
             ])
-          : _int(sideB, const ['diamonds', 'earnings', 'totalDiamonds']),
+          : _int(sideB, const ['earnings', 'diamonds', 'totalDiamonds']),
       topContributorsA: PkAudienceMember.listFrom(
         j['topContributorsA'] ?? j['top_contributors_a'],
       ),

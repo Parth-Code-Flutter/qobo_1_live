@@ -2027,6 +2027,8 @@ class PkV1Controller extends GetxController {
     final myName = _session.displayName.trim();
     _presentPkGift(
       PkGiftEvent(
+        eventId: (data['transactionId'] ?? data['transaction_id'] ?? '')
+            .toString(),
         pkId: s.pkId,
         targetSide: side,
         giftId: gift.id,
@@ -2198,6 +2200,10 @@ class PkV1Controller extends GetxController {
       return;
     }
     final event = _withCatalogMedia(raw);
+    final clip = GiftMediaUtils.playableAnimation(
+      event.animationUrl,
+      event.iconUrl,
+    );
     // A score message has these points in its score already.
     if (source != PkGiftSource.scoreUpdate) {
       if (event.targetSide == PkBattleSide.a) {
@@ -2218,7 +2224,7 @@ class PkV1Controller extends GetxController {
       unawaited(
         GiftMediaUtils.dismissSheetThenCelebrate(
           giftName: event.giftName,
-          animationUrl: event.animationUrl,
+          animationUrl: clip,
           soundUrl: event.soundUrl,
         ),
       );
@@ -2226,7 +2232,7 @@ class PkV1Controller extends GetxController {
       // Someone else's gift must not close the gift sheet this viewer has open.
       GiftMediaUtils.showCelebration(
         giftName: event.giftName,
-        animationUrl: event.animationUrl,
+        animationUrl: clip,
         soundUrl: event.soundUrl,
       );
     }

@@ -16,8 +16,6 @@ String? _firstText(Map json, List<String> keys) {
   return null;
 }
 
-bool _hasText(dynamic value) => (value?.toString().trim() ?? '').isNotEmpty;
-
 const _iconKeys = [
   'thumbnail',
   'thumbnailUrl',
@@ -47,14 +45,7 @@ class LuckyGift {
             GiftMediaUtils.playableAnimation(
               (json['animationUrl'] ?? json['animation_url'] ?? json['svgaUrl'])
                   ?.toString(),
-              // Only for the server's missing file; no clip stays no clip.
-              _hasText(
-                    json['animationUrl'] ??
-                        json['animation_url'] ??
-                        json['svgaUrl'],
-                  )
-                  ? ApiImageUtils.normalize(_firstText(json, _iconKeys))
-                  : null,
+              _firstText(json, _iconKeys),
             ),
           ) ??
           '',

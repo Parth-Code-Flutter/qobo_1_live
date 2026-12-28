@@ -18,6 +18,7 @@ import 'package:qobo_one_live/repo/pk/pk_v1_repo.dart';
 import 'package:qobo_one_live/services/gifts/gift_catalog_store.dart';
 import 'package:qobo_one_live/services/gifts/lucky_gift_session.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
+import 'package:qobo_one_live/utils/ui_utils/gift_media_utils.dart';
 import 'package:toastification/toastification.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -222,6 +223,57 @@ void main() {
     });
   });
 
+  testWidgets('the guide example: 2 cars are 600 coins and show once', (
+    tester,
+  ) async {
+    await run(tester, () async {
+      const scores = {
+        'scoreA': 1200,
+        'scoreB': 600,
+        'hostA_earnings': 1200,
+        'hostB_earnings': 600,
+        'hostA_diamonds': 960,
+        'hostB_diamonds': 480,
+      };
+      api.reply = {
+        'success': true,
+        'data': {'transactionId': 't9', 'targetSide': 'B', ...scores},
+      };
+      final sent = PkGiftSendResult.fromJson(api.reply['data'] as _Json);
+      expect((sent.hostADiamonds, sent.hostBDiamonds), (1200, 600));
+
+      live.selectPkGiftSide(PkBattleSide.b);
+      final car = _catalog.firstWhere((g) => g['id'] == 'car');
+      expect(await live.sendPkGift(car, comboCount: 2), isTrue);
+      // Both events reach the sender too, the score one under three names and
+      // here without the quantity.
+      pk.socketEventForTest('PK_SCORE_UPDATE', {
+        'pkId': 'gift-pk',
+        ...scores,
+        'lastGift': {
+          'transactionId': 't9',
+          'giftId': 'car',
+          'targetSide': 'B',
+          'senderId': 'viewer',
+          'coin_value': 600,
+        },
+      });
+      pk.socketEventForTest('PK_GIFT_RECEIVED', {
+        'pkId': 'gift-pk',
+        'transactionId': 't9',
+        'targetSide': 'B',
+        ...scores,
+        'gift': {'id': 'car', 'name': 'Car', 'quantity': 2, 'pkPoints': 600},
+        'sender': {'userId': 'viewer', 'displayName': 'Me'},
+      });
+      expect(pk.coinsOf(PkBattleSide.a), 1200);
+      expect(pk.coinsOf(PkBattleSide.b), 600);
+      expect(pk.recentGiftsB.single.quantity, 2);
+      expect(pk.recentGiftsB.single.pkPoints, 600);
+      await tester.pump(const Duration(seconds: 8));
+    });
+  });
+
   testWidgets('a gift the PK API refuses goes the way room gifts go', (
     tester,
   ) async {
@@ -240,6 +292,7 @@ void main() {
     for (final (message, status) in [
       ('PK scoring has ended', 400),
       ('Insufficient balance', 400),
+      ('Insufficient coins balance', 400),
       ('Not enough diamonds', 400),
       ('Server error', 500),
       ('Not authorized, no token', 401),
@@ -361,6 +414,16 @@ void main() {
         'animationUrl': 'https://x.test/uploads/avatars/default_avatar.jpg',
       });
       expect(g.animation, 'https://x.test/1.jpeg');
+      // What the server sends now for a gift without a clip.
+      final empty = {
+        'id': '1',
+        'iconUrl': 'https://x.test/1.jpeg',
+        'animationUrl': '',
+      };
+      expect(LuckyGift.fromJson(empty).animation, 'https://x.test/1.jpeg');
+      final room = GiftMediaUtils.mapGiftFromApi(empty);
+      expect(room['animationUrl'], 'https://x.test/1.jpeg');
+      expect(room['icon'], 'https://x.test/1.jpeg');
       expect(jsonEncode(LuckyGift.fromJson({'id': '2'}).animation), '""');
     });
   });

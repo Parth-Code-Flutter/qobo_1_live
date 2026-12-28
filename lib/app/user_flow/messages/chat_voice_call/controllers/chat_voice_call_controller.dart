@@ -953,7 +953,9 @@ class ChatVoiceCallController extends GetxController
     );
     diamondsBalance.value = giftSpendDiamonds(data);
     giftWalletDiamonds.value = diamondsBalance.value;
-    _walletCoins = coinsBalance.value;
+    // Bought coins come as `diamonds` and pay for calls too, so a caller who
+    // only recharged is not cut off. The server ends the call exactly.
+    _walletCoins = math.max(coinsBalance.value, giftSpendDiamonds(data));
     // The server charges when the call ends, so until then its balance does
     // not include this call.
     if (_charged) return;
