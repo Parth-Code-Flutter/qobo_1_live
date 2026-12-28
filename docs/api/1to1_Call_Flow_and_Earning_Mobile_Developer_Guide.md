@@ -18,10 +18,10 @@
    - Duration is calculated strictly from `connectedAt` (excluding ringing time).
    - When User A disconnects an active call, backend deletes the Firestore active call document AND sends a high-priority FCM push notification (`type: 'call_cancelled'`, `reason: 'ended'`) to User B so User B's mobile app immediately terminates ZEGOCLOUD audio/video stream, closes the call UI, and stops duration timers.
 3. **Coin Deduction Split Rules**:
-   - Total Rate: 2 coins per rate unit (or configured `coinsPerSecond` rate).
-   - User A pays: 2 coins.
-   - Company gets: 1 coin (50% commission).
-   - User B earns: 1 coin (50% host share in diamonds).
+   - Total Rate: 1800 coins per minute (30 per second).
+   - User A pays: 1800 coins.
+   - Company gets: 800 coins.
+   - User B earns: 1000 (in diamonds).
 
 ---
 

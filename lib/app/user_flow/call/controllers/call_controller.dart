@@ -223,10 +223,6 @@ class CallController extends GetxController {
     final wasVideo = item['isVideo'] == true;
     final callType =
         type ?? (wasVideo ? ChatCallType.video : ChatCallType.voice);
-    // The old price is only right for the same kind of call.
-    final price = (callType == ChatCallType.video) == wasVideo
-        ? item['coinsPerSecond']
-        : null;
     await startDirectCall(
       context,
       user: {
@@ -235,8 +231,6 @@ class CallController extends GetxController {
         'avatar': peer['avatar'],
         'acceptsVoiceCall': true,
         'acceptsVideoCall': true,
-        'voiceCoinsPerSecond': price,
-        'videoCoinsPerSecond': price,
         'busy': false,
       },
       callType: callType,

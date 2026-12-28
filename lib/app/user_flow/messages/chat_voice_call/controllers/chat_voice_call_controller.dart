@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
@@ -22,6 +23,7 @@ import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/app_widgets/session_earnings_dialog.dart';
 import 'package:qobo_one_live/utils/logger_utils/logger_utils.dart';
 import 'package:qobo_one_live/utils/security/screen_capture_guard.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 import 'package:qobo_one_live/utils/session_earnings_utils.dart';
 import 'package:qobo_one_live/utils/ui_utils/coin_fly_overlay.dart';
 import 'package:qobo_one_live/utils/ui_utils/gift_celebration_overlay.dart';
@@ -84,10 +86,11 @@ class ChatVoiceCallController extends GetxController
   /// Wallet `diamonds` used only for the gift-send check and gift sheet.
   final giftWalletDiamonds = 0.obs;
   final diamondsBalance = 0.obs;
-  /// Caller spend rate (doc: 2 coins/sec). Keep separate from host earn rate.
-  final coinsPerSecond = 2.0.obs;
-  /// Callee earn rate (doc: 1 coin/sec = 50% of caller spend).
-  final earnCoinsPerSecond = 1.0.obs;
+  /// What the caller pays. Keep separate from the host's earn rate.
+  final coinsPerSecond = CallPricing.callerPerSecond.obs;
+  final earnCoinsPerSecond = CallPricing.hostRate(
+    CallPricing.callerPerSecond,
+  ).obs;
   final sessionEarnings = SessionEarningsTracker();
   /// Target for per-second billing coin fly animation in the call top bar.
   final callBillingBadgeKey = GlobalKey(debugLabel: 'callBillingBadge');
@@ -133,6 +136,11 @@ class ChatVoiceCallController extends GetxController
   bool _billingAnimInFlight = false;
   int _callTimeCoinsEarned = 0;
   int _callTimeCoinsSpent = 0;
+  /// The caller's coins on the server, without this call; null until loaded.
+  int? _walletCoins;
+  bool _lowCoinsWarned = false;
+  /// Seconds the caller could pay for, once the coins have run out.
+  int? _paidSecondsLimit;
   /// Dialog display tracker (callee earnings or caller spend).
   final callCoinsDialogTracker = SessionEarningsTracker();
 
@@ -193,13 +201,14 @@ class ChatVoiceCallController extends GetxController
       peerBio.value = _cleanText(args['peerBio']) ?? '';
       isCaller.value = _parseIsCaller(args['isCaller']);
       isVideo.value = _parseBool(args['isVideo']);
-      // A calls B → A spends 2 coins/sec, B earns 1 coin/sec (50% platform fee).
-      final passedRate = _positiveDouble(args['coinsPerSecond']) ??
-          _currentUserCoinsPerSecond();
-      coinsPerSecond.value = passedRate ?? 2;
+      // The rate the server named for this call, else the standard one. Never
+      // the rate in this user's own profile.
+      coinsPerSecond.value =
+          _positiveDouble(args['coinsPerSecond']) ??
+          CallPricing.callerPerSecond;
       earnCoinsPerSecond.value =
           _positiveDouble(args['earnCoinsPerSecond']) ??
-          (passedRate != null ? (passedRate / 2).clamp(0.5, passedRate) : 1);
+          CallPricing.hostRate(coinsPerSecond.value);
       final passedCallId = args['callId']?.toString() ?? '';
       callId.value = passedCallId.isNotEmpty
           ? passedCallId
@@ -295,7 +304,7 @@ class ChatVoiceCallController extends GetxController
     final rate = isSpendingSide
         ? coinsPerSecond.value
         : earnCoinsPerSecond.value;
-    return (billableSeconds.value * rate).ceil();
+    return CallPricing.total(billableSeconds.value, rate);
   }
 
   int get sessionGiftCoinsEarned => sessionEarnings.displayCoins;
@@ -330,9 +339,9 @@ class ChatVoiceCallController extends GetxController
 
   String get sessionEarningsSubtitle {
     if (isSpendingSide) {
-      return '${coinsPerSecond.value.toStringAsFixed(0)}/s · spent ${SessionEarningsUtils.formatAmountForPill(_callTimeCoinsSpent > 0 ? _callTimeCoinsSpent : estimatedCoinDelta)}';
+      return '${CallPricing.perMinute(coinsPerSecond.value)}/min · spent ${SessionEarningsUtils.formatAmountForPill(_callTimeCoinsSpent > 0 ? _callTimeCoinsSpent : estimatedCoinDelta)}';
     }
-    return '${earnCoinsPerSecond.value.toStringAsFixed(0)}/s · call ${SessionEarningsUtils.formatAmountForPill(_callTimeCoinsEarned > 0 ? _callTimeCoinsEarned : estimatedCoinDelta)}';
+    return '${CallPricing.perMinute(earnCoinsPerSecond.value)}/min · call ${SessionEarningsUtils.formatAmountForPill(_callTimeCoinsEarned > 0 ? _callTimeCoinsEarned : estimatedCoinDelta)}';
   }
 
   String get callChargeSummaryLabel {
@@ -944,6 +953,14 @@ class ChatVoiceCallController extends GetxController
     );
     diamondsBalance.value = giftSpendDiamonds(data);
     giftWalletDiamonds.value = diamondsBalance.value;
+    _walletCoins = coinsBalance.value;
+    // The server charges when the call ends, so until then its balance does
+    // not include this call.
+    if (_charged) return;
+    coinsBalance.value =
+        (coinsBalance.value + _callTimeCoinsEarned - _callTimeCoinsSpent)
+            .clamp(0, 1 << 30);
+    diamondsBalance.value += _callTimeCoinsEarned;
   }
 
   /// Reads wallet `diamonds` at gift-send time. Does not touch call earnings.
@@ -1127,8 +1144,9 @@ class ChatVoiceCallController extends GetxController
 
     // Caller spends; callee earns.
     if (isSpendingSide) {
-      final spent = coinsPerSecond.value.ceil();
-      _callTimeCoinsSpent += spent;
+      final total = CallPricing.total(seconds, coinsPerSecond.value);
+      final spent = total - _callTimeCoinsSpent;
+      _callTimeCoinsSpent = total;
       coinsBalance.value =
           (coinsBalance.value - spent).clamp(0, 1 << 30);
       callCoinsDialogTracker.setFromTotals(
@@ -1136,11 +1154,13 @@ class ChatVoiceCallController extends GetxController
         diamonds: _callTimeCoinsSpent,
       );
       _queueBillingCoinAnimation(amount: spent, isDeduction: true);
+      _endWhenCoinsRunOut(seconds);
       return;
     }
 
-    final earned = earnCoinsPerSecond.value.ceil();
-    _callTimeCoinsEarned += earned;
+    final total = CallPricing.total(seconds, earnCoinsPerSecond.value);
+    final earned = total - _callTimeCoinsEarned;
+    _callTimeCoinsEarned = total;
     sessionEarnings.applyDelta(coins: earned, diamonds: earned);
     callCoinsDialogTracker.setFromTotals(
       coins: sessionTotalCoinsEarned,
@@ -1149,6 +1169,24 @@ class ChatVoiceCallController extends GetxController
     coinsBalance.value = (coinsBalance.value + earned).clamp(0, 1 << 30);
     diamondsBalance.value = (diamondsBalance.value + earned).clamp(0, 1 << 30);
     _queueBillingCoinAnimation(amount: earned, isDeduction: false);
+  }
+
+  /// The host must not go on talking for free.
+  void _endWhenCoinsRunOut(int seconds) {
+    final wallet = _walletCoins;
+    if (wallet == null || _paidSecondsLimit != null) return;
+    final left = wallet - _callTimeCoinsSpent;
+    if (left < coinsPerSecond.value) {
+      _paidSecondsLimit = math.min(seconds, wallet ~/ coinsPerSecond.value);
+      unawaited(
+        terminateActiveCallSession(
+          toastMessage: 'Your coins are finished, so the call ended.',
+        ),
+      );
+    } else if (!_lowCoinsWarned && left < coinsPerSecond.value * 30) {
+      _lowCoinsWarned = true;
+      _showCallFeedback('Less than 30 seconds of coins left.');
+    }
   }
 
   /// Batch per-second ticks so overlays don't stack on the video PIP.
@@ -1223,7 +1261,7 @@ class ChatVoiceCallController extends GetxController
         title: 'Call earnings',
         subtitle: 'Coins earned on this call so far',
         noteWithBalance:
-            'You earn ${earnCoinsPerSecond.value.toStringAsFixed(0)} coin/sec while the call is connected. Withdraw anytime from wallet.',
+            'You earn ${CallPricing.perMinute(earnCoinsPerSecond.value)} coins per minute while the call is connected. Withdraw anytime from wallet.',
         noteEmpty: 'Stay on the call to start earning coins.',
       );
       return;
@@ -1240,7 +1278,7 @@ class ChatVoiceCallController extends GetxController
       title: 'Call spending',
       subtitle: 'Coins spent on this call so far',
       noteWithBalance:
-          'You are charged ${coinsPerSecond.value.toStringAsFixed(0)} coins/sec. Wallet left: ${SessionEarningsUtils.formatAmountForPill(estimatedRemainingCoins)}.',
+          'You are charged ${CallPricing.perMinute(coinsPerSecond.value)} coins per minute. Wallet left: ${SessionEarningsUtils.formatAmountForPill(estimatedRemainingCoins)}.',
       noteEmpty: 'Spending starts after the call is answered.',
       showWithdraw: true,
       primaryLabel: 'Wallet',
@@ -1310,14 +1348,6 @@ class ChatVoiceCallController extends GetxController
         : double.tryParse(value?.toString() ?? '');
     if (parsed == null || parsed <= 0) return null;
     return parsed;
-  }
-
-  double? _currentUserCoinsPerSecond() {
-    if (!Get.isRegistered<UserSessionController>()) return null;
-    final data = Get.find<UserSessionController>().profileData;
-    return _positiveDouble(
-      data?['coinsPerSecond'] ?? data?['coins_per_second'],
-    );
   }
 
   Future<Map<String, dynamic>?> _recordCallIfNeeded() async {
@@ -1432,7 +1462,7 @@ class ChatVoiceCallController extends GetxController
     return Get.find<UserSessionController>().userId;
   }
 
-  /// Tells backend to clear ring state; auto-charges 50/50 when duration > 0.
+  /// Tells backend to clear ring state; auto-charges when duration > 0.
   Future<Map<String, dynamic>?> _notifyBackendCallEnded({
     int? durationSeconds,
   }) async {
@@ -1460,7 +1490,10 @@ class ChatVoiceCallController extends GetxController
   int _billableDurationSeconds() {
     final startedAt = _billingStartedAt;
     if (startedAt == null) return 0;
-    return DateTime.now().difference(startedAt).inSeconds;
+    final seconds = DateTime.now().difference(startedAt).inSeconds;
+    // Closing the call takes a moment, which the caller can no longer pay.
+    final limit = _paidSecondsLimit;
+    return limit != null && limit < seconds ? limit : seconds;
   }
 
   /// Settles billing once per call — backend charges on direct/end when possible.

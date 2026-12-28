@@ -11,8 +11,8 @@ class CallingRepo {
 
   /// `POST /api/economy/calling/charge` — deducts caller coins for duration.
   ///
-  /// **50/50 split:** caller pays `rate × duration` coins; callee earns 50%
-  /// as diamonds; platform retains 50%. Prefer settling via
+  /// Caller pays 1800 coins a minute: 1000 for the host, 800 for the company
+  /// (see `CallPricing`). Prefer settling via
   /// [CallRepo.endDirectCall] when a server `callId` exists — backend runs
   /// charge automatically on end.
   Future<Map<String, dynamic>?> chargeCall({

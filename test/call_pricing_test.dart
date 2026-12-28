@@ -1,0 +1,230 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/messages/chat_voice_call/controllers/chat_voice_call_controller.dart';
+import 'package:qobo_one_live/repo/call/call_repo.dart';
+import 'package:qobo_one_live/repo/economy/economy_repo.dart';
+import 'package:qobo_one_live/repo/room/room_repo.dart';
+import 'package:qobo_one_live/services/chat/chat_call_service.dart';
+import 'package:qobo_one_live/services/user_session_controller.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
+import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
+import 'package:toastification/toastification.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+class _Service extends ChatCallService {
+  final active = StreamController<_Json>.broadcast(sync: true);
+  _Json last = {'status': 'ringing'};
+
+  /// Answered this many seconds ago.
+  void connected(int seconds) {
+    last = {
+      'status': 'accepted',
+      'connectedAt': DateTime.now()
+          .toUtc()
+          .subtract(Duration(seconds: seconds, milliseconds: 200))
+          .toIso8601String(),
+    };
+    active.add(last);
+  }
+
+  @override
+  Stream<_Json> watchActiveCall(String roomId) => active.stream;
+
+  @override
+  Future<_Json> fetchActiveCall(String roomId) async => last;
+
+  @override
+  Future<void> clearActiveCall(String roomId, {String? endedByUserId}) async {}
+}
+
+class _Calls extends CallRepo {
+  final ended = <int?>[];
+
+  @override
+  Future<_Json?> endDirectCall({
+    required String callId,
+    required String reason,
+    int? durationSeconds,
+    String? hostId,
+    bool isShowLoader = false,
+  }) async {
+    ended.add(durationSeconds);
+    return {'statusCode': 1, 'data': <String, dynamic>{}};
+  }
+}
+
+class _Wallet extends EconomyRepo {
+  int coins = 100000;
+  bool fails = false;
+
+  @override
+  Future<_Json?> getWalletBalances({bool isShowLoader = false}) async => fails
+      ? null
+      : {
+          'statusCode': 1,
+          'data': {'coins': coins, 'diamonds': 500},
+        };
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Rooms extends RoomRepo {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+void main() {
+  test('a minute is 1000 for the host and 800 for the company', () {
+    const paid = CallPricing.callerPerSecond;
+    final earned = CallPricing.hostRate(paid);
+    expect(paid, 30);
+    expect(CallPricing.total(60, paid), 1800);
+    expect(CallPricing.total(60, earned), 1000);
+    for (var minutes = 1; minutes <= 600; minutes++) {
+      expect(CallPricing.total(minutes * 60, earned), minutes * 1000);
+    }
+    expect(CallPricing.total(1, earned), 16);
+    expect(CallPricing.total(30, earned), 500);
+    expect(CallPricing.perMinute(paid), '1800');
+    expect(CallPricing.perMinute(earned), '1000');
+  });
+
+  group('call screen', () {
+    late _Service service;
+    late _Calls calls;
+    late _Wallet wallet;
+
+    setUp(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+            (_) async => null,
+          );
+      LocalStorage.ensureRegistered();
+      // The old bug: this user's own rate was used for the call.
+      await Get.put(
+        UserSessionController(),
+      ).saveProfile({'id': 'me', 'name': 'Aarav', 'coinsPerSecond': 5});
+      service = _Service();
+      calls = _Calls();
+      wallet = _Wallet();
+    });
+
+    tearDown(Get.reset);
+
+    Future<ChatVoiceCallController> open(
+      WidgetTester tester, {
+      required bool isCaller,
+      double? rate,
+    }) async {
+      await tester.pumpWidget(
+        const ToastificationWrapper(
+          child: GetMaterialApp(home: Scaffold(body: Text('call'))),
+        ),
+      );
+      Get.routing.args = {
+        'roomId': 'room',
+        'callId': 'call-1',
+        'hostId': 'peer',
+        'isCaller': isCaller,
+        'recordCallHistory': false,
+        'coinsPerSecond': ?rate,
+      };
+      final c = Get.put(
+        ChatVoiceCallController(
+          callService: service,
+          callModuleRepo: calls,
+          economyRepo: wallet,
+          roomRepo: _Rooms(),
+        ),
+      );
+      await tester.pump();
+      return c;
+    }
+
+    Future<void> at(WidgetTester tester, int seconds) async {
+      service.connected(seconds);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await Get.delete<ChatVoiceCallController>();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 20));
+    }
+
+    testWidgets('the caller sees 1800 a minute, also after a refresh', (
+      tester,
+    ) async {
+      final c = await open(tester, isCaller: true);
+      expect(c.coinsPerSecond.value, 30);
+      await at(tester, 10);
+      expect(c.coinsBalance.value, 100000 - 300);
+      await at(tester, 60);
+      expect(c.coinsBalance.value, 98200);
+      expect(c.sessionEarningsSubtitle, startsWith('1800/min'));
+      await c.loadWalletBalance();
+      expect(c.coinsBalance.value, 98200, reason: 'not charged yet');
+
+      wallet.coins = 98200;
+      await c.finishCall(refreshInbox: false);
+      await tester.pump();
+      expect(calls.ended, [60]);
+      expect(c.coinsBalance.value, 98200, reason: 'charged now');
+      await close(tester);
+    });
+
+    testWidgets('the host sees 1000 a minute', (tester) async {
+      final c = await open(tester, isCaller: false);
+      for (final (seconds, earned) in [(1, 16), (2, 33), (3, 50), (60, 1000)]) {
+        await at(tester, seconds);
+        expect(c.sessionTotalCoinsEarned, earned, reason: '$seconds s');
+      }
+      expect(c.diamondsBalance.value, 1500);
+      expect(c.sessionEarningsSubtitle, startsWith('1000/min'));
+      await close(tester);
+    });
+
+    testWidgets('a rate from the server wins', (tester) async {
+      final c = await open(tester, isCaller: true, rate: 36);
+      await at(tester, 60);
+      expect(c.coinsBalance.value, 100000 - 2160);
+      expect(c.earnCoinsPerSecond.value, 20);
+      await close(tester);
+    });
+
+    testWidgets('the call ends when the coins are finished', (tester) async {
+      wallet.coins = 1000;
+      final c = await open(tester, isCaller: true);
+      await at(tester, 20);
+      expect(calls.ended, isEmpty);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      expect(find.text('Less than 30 seconds of coins left.'), findsOneWidget);
+      // The phone was busy: the next tick is far past the 33 paid seconds.
+      await at(tester, 50);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls.ended.first, 33);
+      expect(33 * c.coinsPerSecond.value, lessThanOrEqualTo(1000));
+      await close(tester);
+    });
+
+    testWidgets('an unknown wallet never ends a call', (tester) async {
+      wallet.fails = true;
+      await open(tester, isCaller: true);
+      await at(tester, 60);
+      await tester.pump(const Duration(seconds: 3));
+      expect(calls.ended, isEmpty);
+      await close(tester);
+    });
+  });
+}

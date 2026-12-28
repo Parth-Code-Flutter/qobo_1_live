@@ -179,9 +179,9 @@ class AgencyRevenueView extends GetView<AgencyRevenueController> {
       children: [
         Row(
           children: [
-            Expanded(child: _miniStat('Company (50%)', controller.companyShare.value)),
+            Expanded(child: _miniStat('Company', controller.companyShare.value)),
             Spacing.h8,
-            Expanded(child: _miniStat('Hosts (50%)', controller.hostShare.value)),
+            Expanded(child: _miniStat('Hosts', controller.hostShare.value)),
           ],
         ),
         Spacing.v8,

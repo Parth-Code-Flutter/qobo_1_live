@@ -646,7 +646,7 @@ class AgencyOwnerDashboardView extends GetView<AgencyOwnerDashboardController> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const AppText(
-            text: '50% company · 50% host · owner rate applied',
+            text: 'Company and host shares · owner rate applied',
             fontSize: TextStyles.k12FontSize,
             color: AppLightUi.subtitle,
           ),
@@ -816,8 +816,8 @@ class AgencyOwnerDashboardView extends GetView<AgencyOwnerDashboardController> {
                   '${call.durationSeconds} × ${call.coinsPerSecond}',
                 ),
                 _calcDivider(),
-                _calcLine('Company (50%)', call.companyCoins),
-                _calcLine('Host ${call.hostName} (50%)', call.hostCoins),
+                _calcLine('Company', call.companyCoins),
+                _calcLine('Host ${call.hostName}', call.hostCoins),
               ],
             ),
           ),

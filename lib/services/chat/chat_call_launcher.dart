@@ -91,7 +91,9 @@ abstract final class ChatCallLauncher {
         );
         if (startResult == null || !startResult.isValid) return;
         resolvedServerCallId = startResult.callId;
-        effectiveCoinsPerSecond ??= startResult.coinsPerSecond;
+        // What the server charges, not what a profile showed earlier.
+        effectiveCoinsPerSecond =
+            startResult.coinsPerSecond ?? effectiveCoinsPerSecond;
         chatRoomId = startResult.chatRoomId?.trim().isNotEmpty == true
             ? startResult.chatRoomId!.trim()
             : chatRoomId;

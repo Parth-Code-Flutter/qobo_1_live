@@ -66,7 +66,7 @@ B uses this to leave Zego, stop timers, and close the call UI immediately.
 | Charge only if call actually connected | Requires `connectedAt` |
 | Billable duration | `endedAt − connectedAt` (exclude ringing) |
 | Unanswered / declined / cancelled before connect | **0** coins charged, **0** earned |
-| Split (example rate 2 coins/sec) | A pays 2/s · B earns 1/s (50%) · platform 1/s (50%) |
+| Split per minute | A pays 1800 · B earns 1000 · company 800 |
 
 Please confirm exact field name: `connectedAt` vs `connected_at` (mobile accepts both).
 

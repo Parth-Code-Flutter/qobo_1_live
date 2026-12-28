@@ -12,6 +12,7 @@ import 'package:qobo_one_live/services/firebase/firebase_bootstrap.dart';
 import 'package:qobo_one_live/services/firebase/incoming_call_presentation.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/app_widgets/incoming_call_ring_ui.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 import 'package:qobo_one_live/utils/zego_call_id_utils.dart';
 import 'package:qobo_one_live/utils/zego_engine_utils.dart';
 
@@ -362,7 +363,7 @@ class ChatIncomingCallCoordinator extends GetxService {
     );
     if (!signedIn) return;
 
-    await _callRepo.respondDirectCall(
+    final accepted = await _callRepo.respondDirectCall(
       callId: callId,
       roomId: roomId,
       action: 'accept',
@@ -382,6 +383,7 @@ class ChatIncomingCallCoordinator extends GetxService {
           if (callStartedAt.isNotEmpty) 'callStartedAt': callStartedAt,
           'hostId': callerId,
           'peerName': callerName,
+          ...CallPricing.ratesFrom(accepted?['data']),
           'isCaller': false,
           'isVideo': isVideo,
           'recordCallHistory': recordCallHistory,

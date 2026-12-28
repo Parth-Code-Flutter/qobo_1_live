@@ -11,6 +11,7 @@ import 'package:qobo_one_live/services/firebase/incoming_call_push_payload.dart'
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/app_widgets/incoming_call_in_app_banner.dart';
 import 'package:qobo_one_live/utils/app_widgets/incoming_call_ring_ui.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 import 'package:qobo_one_live/utils/logger_utils/logger_utils.dart';
 import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
 import 'package:qobo_one_live/utils/zego_engine_utils.dart';
@@ -218,6 +219,7 @@ class IncomingCallPushHandler {
           'peerName': callerName,
           if (payload.callerAvatar.isNotEmpty)
             'peerAvatar': payload.callerAvatar,
+          ...CallPricing.ratesFrom(data),
           'isCaller': false,
           'isVideo': isVideo,
           'recordCallHistory': payload.recordCallHistory,
