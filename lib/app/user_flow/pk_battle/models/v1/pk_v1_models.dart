@@ -115,8 +115,8 @@ int _int(Map<String, dynamic> j, List<String> keys, [int fallback = 0]) {
   for (final k in keys) {
     final v = j[k];
     if (v is num) return v.toInt();
-    final parsed = int.tryParse(v?.toString() ?? '');
-    if (parsed != null) return parsed;
+    final parsed = num.tryParse(v?.toString() ?? '');
+    if (parsed != null) return parsed.toInt();
   }
   return fallback;
 }
@@ -792,9 +792,9 @@ class PkGiftCatalogItem {
   final int coinCost;
   final int pkPointValue;
 
-  /// Battle points of one gift. The room catalog sends only the price, which is
-  /// what the server scores.
-  int get points => pkPointValue > 0 ? pkPointValue : math.max(0, coinCost);
+  /// Coins one gift is worth in the battle: its price. The server names 1 point
+  /// for gifts nobody set a value for, so a 300 coin gift showed as 1.
+  int get points => coinCost > 0 ? coinCost : math.max(0, pkPointValue);
 
   factory PkGiftCatalogItem.fromJson(Map<String, dynamic> j) {
     return PkGiftCatalogItem(

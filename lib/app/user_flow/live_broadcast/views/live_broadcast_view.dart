@@ -1405,15 +1405,16 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
           onTap: controller.openLuckyPreviewSheet,
         ),
       ),
-      Tooltip(
-        message: 'Games',
-        child: _bottomActionIcon(
-          Icons.sports_esports_rounded,
-          color: const Color(0xFFFF8AD8),
-          compact: compact,
-          onTap: controller.openRoomGames,
-        ),
-      ),
+      // Games are hidden for now.
+      // Tooltip(
+      //   message: 'Games',
+      //   child: _bottomActionIcon(
+      //     Icons.sports_esports_rounded,
+      //     color: const Color(0xFFFF8AD8),
+      //     compact: compact,
+      //     onTap: controller.openRoomGames,
+      //   ),
+      // ),
       // PK stays off the bar once a battle is already open.
       if (controller.isHost.value && !controller.isInRoomPkActive)
         _bottomActionIcon(
@@ -1476,15 +1477,16 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
         color: const Color(0xFFFFD84D),
         onTap: controller.openEmojiSheet,
       ),
-      Spacing.h8,
-      Tooltip(
-        message: 'Games',
-        child: _bottomActionIcon(
-          Icons.sports_esports_rounded,
-          color: const Color(0xFFFF8AD8),
-          onTap: controller.openRoomGames,
-        ),
-      ),
+      // Games are hidden for now.
+      // Spacing.h8,
+      // Tooltip(
+      //   message: 'Games',
+      //   child: _bottomActionIcon(
+      //     Icons.sports_esports_rounded,
+      //     color: const Color(0xFFFF8AD8),
+      //     onTap: controller.openRoomGames,
+      //   ),
+      // ),
       Obx(() {
         if (!controller.isHost.value || controller.isInRoomPkActive) {
           return const SizedBox.shrink();

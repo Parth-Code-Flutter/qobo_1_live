@@ -135,10 +135,7 @@ class CommonAppDialog extends StatelessWidget {
     bool barrierDismissible = true,
   }) {
     final actions = <CommonAppDialogAction>[
-      CommonAppDialogAction(
-        label: cancelLabel,
-        result: false,
-      ),
+      CommonAppDialogAction(label: cancelLabel, result: false),
       CommonAppDialogAction(
         label: confirmLabel,
         isPrimary: true,
@@ -178,8 +175,8 @@ class CommonAppDialog extends StatelessWidget {
       // height so we can scroll instead of overflowing (Create Family, etc.).
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final maxHeight = constraints.maxHeight.isFinite &&
-                  constraints.maxHeight > 0
+          final maxHeight =
+              constraints.maxHeight.isFinite && constraints.maxHeight > 0
               ? constraints.maxHeight
               : MediaQuery.sizeOf(context).height * 0.85;
 
@@ -250,10 +247,7 @@ class CommonAppDialog extends StatelessWidget {
                               align: TextAlign.center,
                             ),
                           ],
-                          if (content != null) ...[
-                            Spacing.v16,
-                            content!,
-                          ],
+                          if (content != null) ...[Spacing.v16, content!],
                           if (actions.isNotEmpty) ...[
                             Spacing.v20,
                             _actionRow(context),
@@ -554,7 +548,8 @@ class _GiftComboDialog extends StatelessWidget {
                 color: AppLightUi.pink.withValues(alpha: 0.28),
               ),
             ),
-            child: giftIcon ??
+            child:
+                giftIcon ??
                 const Icon(
                   Icons.card_giftcard_rounded,
                   color: AppLightUi.pink,
@@ -712,75 +707,78 @@ class _ComboPickTile extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: colors,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: colors,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: accent.withValues(alpha: 0.45),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: accent.withValues(alpha: 0.45),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      child: Icon(option.icon, color: kColorWhite, size: 22),
                     ),
-                    child: Icon(option.icon, color: kColorWhite, size: 22),
-                  ),
-                  Spacing.v8,
-                  SemiBoldText(
-                    text: option.caption,
-                    fontSize: TextStyles.k10FontSize,
-                    color: AppLightUi.subtitle,
-                  ),
-                  Spacing.v4,
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 5,
+                    Spacing.v8,
+                    SemiBoldText(
+                      text: option.caption,
+                      fontSize: TextStyles.k10FontSize,
+                      color: AppLightUi.subtitle,
                     ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      gradient: LinearGradient(colors: colors),
-                      boxShadow: [
-                        BoxShadow(
-                          color: accent.withValues(alpha: 0.35),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
+                    Spacing.v4,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: LinearGradient(colors: colors),
+                        boxShadow: [
+                          BoxShadow(
+                            color: accent.withValues(alpha: 0.35),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: SemiBoldText(
+                        text: label,
+                        fontSize: TextStyles.k16FontSize,
+                        color: kColorWhite,
+                      ),
                     ),
-                    child: SemiBoldText(
-                      text: label,
-                      fontSize: TextStyles.k16FontSize,
-                      color: kColorWhite,
-                    ),
-                  ),
-                  if (total != null) ...[
-                    Spacing.v6,
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const AppCoinIcon(size: 12),
-                        const SizedBox(width: 3),
-                        AppText(
-                          text: '$total',
-                          fontSize: TextStyles.k10FontSize,
-                          color: AppLightUi.body,
-                        ),
-                      ],
-                    ),
+                    if (total != null) ...[
+                      Spacing.v6,
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const AppCoinIcon(size: 12),
+                          const SizedBox(width: 3),
+                          AppText(
+                            text: '$total',
+                            fontSize: TextStyles.k10FontSize,
+                            color: AppLightUi.body,
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

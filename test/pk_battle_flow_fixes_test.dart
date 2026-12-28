@@ -4,7 +4,6 @@ import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_gift_deduper.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_v1_battle_widgets.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 import 'package:qobo_one_live/repo/pk/pk_v1_repo.dart';
 
@@ -320,56 +319,6 @@ void main() {
       expect(await sent, isTrue);
       await stop(tester);
     });
-
-    for (final size in const [Size(320, 568), Size(390, 844)]) {
-      testWidgets('the last of 60 gifts can be sent on $size', (tester) async {
-        await start(tester, size: size);
-        repo.catalog = [
-          for (var i = 1; i <= 60; i++)
-            {'id': 'g$i', 'name': 'Gift $i', 'coinCost': i},
-        ];
-        repo.session = _battle('sheet$size', remaining: 58);
-        repo.giftReply = {'success': true, 'data': <String, dynamic>{}};
-        final s = _session(repo.session!);
-        pk.applySessionForTest(s);
-        Get.bottomSheet<void>(
-          PkGiftPickerSheet(
-            controller: pk,
-            sideA: s.sideA,
-            sideB: s.sideB,
-            initialSide: PkBattleSide.b,
-          ),
-          isScrollControlled: true,
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(tester.takeException(), isNull);
-        await tester.scrollUntilVisible(
-          find.text('Gift 60'),
-          300,
-          scrollable: find.descendant(
-            of: find.byType(GridView),
-            matching: find.byType(Scrollable),
-          ),
-        );
-        await tester.tap(find.text('Gift 60'));
-        await tester.pump();
-        await tester.tap(find.text('x5'));
-        await tester.pump();
-        expect(find.text('Send · 300'), findsOneWidget);
-        await tester.tap(find.text('Send · 300'));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        expect(repo.gifts.single, {
-          'giftId': 'g60',
-          'quantity': 5,
-          'side': 'B',
-        });
-        expect(find.byType(PkGiftPickerSheet), findsNothing);
-        expect(tester.takeException(), isNull);
-        await stop(tester);
-      });
-    }
   });
 
   test('each gift shows once, and repeats of the same gift still show', () {

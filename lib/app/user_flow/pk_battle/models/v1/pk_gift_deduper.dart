@@ -93,7 +93,8 @@ class PkGiftDeduper {
 }
 
 /// Whether the PK gift endpoint refused because it does not know this battle,
-/// this gift, or does not take gifts from a viewer, so the gift should go through the normal room gift API instead.
+/// this gift, or does not take gifts from a viewer, so the gift should go
+/// through the normal room gift API instead.
 ///
 /// A missing reply returns false: that gift may have been taken, and sending it
 /// again would charge the viewer twice.
@@ -105,14 +106,18 @@ bool pkGiftNeedsRoomSend(Map<String, dynamic>? body) {
   // Not enough money, or the battle is over: never charge for a room gift then.
   for (final stop in const [
     'insufficient',
+    'not enough',
     'balance',
     'ended',
     'finished',
     'completed',
     'not active',
+    'token',
   ]) {
     if (message.contains(stop)) return false;
   }
+  // The guide: these two are sent before anything is charged.
+  if (body['httpStatus'] == 400 || body['httpStatus'] == 404) return true;
   if (message.contains('cannot post') ||
       message.contains('participant') ||
       message.contains('forbidden') ||

@@ -19,6 +19,15 @@ abstract final class GiftMediaUtils {
   }
 
   /// Maps a gift-list API row into the sheet/catalog shape used by send-gift.
+  /// The clip to play for a gift. The server names a missing profile picture
+  /// for gifts without one, so the gift's own picture is shown instead.
+  static String playableAnimation(String? animation, String? icon) {
+    final url = animation?.trim() ?? '';
+    if (url.isNotEmpty && !url.contains('default_avatar')) return url;
+    final picture = icon?.trim() ?? '';
+    return picture.startsWith('http') ? picture : '';
+  }
+
   static Map<String, String> mapGiftFromApi(Map<String, dynamic> raw) {
     final name = raw['name']?.toString() ?? raw['title']?.toString() ?? 'Gift';
     final price = raw['price'] ?? raw['coins'] ?? raw['amount'] ?? 0;
@@ -31,11 +40,14 @@ abstract final class GiftMediaUtils {
     final category =
         raw['category']?.toString() ?? raw['type']?.toString() ?? 'Popular';
     // Backend SVGA clip + optional sound — played after send-gift success.
-    final animationUrl =
+    var animationUrl =
         raw['animationUrl']?.toString() ??
         raw['animation_url']?.toString() ??
         raw['svgaUrl']?.toString() ??
         '';
+    if (animationUrl.contains('default_avatar')) {
+      animationUrl = playableAnimation(animationUrl, icon);
+    }
     final soundUrl =
         raw['soundUrl']?.toString() ??
         raw['sound_url']?.toString() ??

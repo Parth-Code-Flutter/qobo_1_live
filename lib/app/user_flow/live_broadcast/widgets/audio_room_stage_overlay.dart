@@ -368,23 +368,24 @@ class _AudioRoomBottomControls extends GetView<LiveBroadcastController> {
                 onTap: controller.openGiftsSheet,
               );
             }),
-            _ControlButton(
-              icon: Icons.sports_esports_rounded,
-              iconChild: DockSvgaIcon(
-                asset: DockSvgaIcon.games,
-                size: compact ? 38 : 44,
-                fallback: Icons.sports_esports_rounded,
-                fallbackColor: const Color(0xFFFF8AD8),
-              ),
-              label: 'Games',
-              compact: compact,
-              accentGradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFFFF6AD5), Color(0xFF7B5CFF)],
-              ),
-              onTap: controller.openRoomGames,
-            ),
+            // Games are hidden for now.
+            // _ControlButton(
+            //   icon: Icons.sports_esports_rounded,
+            //   iconChild: DockSvgaIcon(
+            //     asset: DockSvgaIcon.games,
+            //     size: compact ? 38 : 44,
+            //     fallback: Icons.sports_esports_rounded,
+            //     fallbackColor: const Color(0xFFFF8AD8),
+            //   ),
+            //   label: 'Games',
+            //   compact: compact,
+            //   accentGradient: const LinearGradient(
+            //     begin: Alignment.topLeft,
+            //     end: Alignment.bottomRight,
+            //     colors: [Color(0xFFFF6AD5), Color(0xFF7B5CFF)],
+            //   ),
+            //   onTap: controller.openRoomGames,
+            // ),
             // Hosts start PK from the dock. Hide it once a battle is open.
             Obx(() {
               if (!controller.isHost.value || controller.isInRoomPkActive) {

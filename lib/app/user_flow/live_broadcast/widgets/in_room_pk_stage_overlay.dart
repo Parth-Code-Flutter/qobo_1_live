@@ -171,6 +171,21 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                           pane(sideB, isA: false),
                         ],
                       ),
+                      // Under the clock and emblem, so it never crosses them.
+                      if (winner == PkBattleSide.a || winner == PkBattleSide.b)
+                        Positioned(
+                          left: winner == PkBattleSide.a ? 0 : w / 2,
+                          width: w / 2,
+                          top: 0,
+                          bottom: 0,
+                          child: IgnorePointer(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: PkWinnerFramePainter(turn: _motion),
+                              ),
+                            ),
+                          ),
+                        ),
                       // Only the winner wears a crown once the battle is over.
                       if (h >= 240 && !finished) ...[
                         _neonCrown(left: 8, color: PkArenaColors.blueIce),
@@ -270,13 +285,13 @@ class _InRoomPkStageOverlayState extends State<InRoomPkStageOverlay>
                         Positioned(
                           left: winner == PkBattleSide.a ? 0 : w / 2,
                           width: w / 2,
-                          top: h * 0.02,
+                          top: 0,
                           child: IgnorePointer(
-                            child: Center(
-                              child: _WinnerCrown(
-                                key: ValueKey(winner),
-                                motion: _motion,
-                                height: (h * 0.18).clamp(38.0, 68.0),
+                            child: _WinnerCrown(
+                              key: ValueKey(winner),
+                              height: math.min(
+                                (h * 0.2).clamp(40.0, 78.0),
+                                w * 0.19,
                               ),
                             ),
                           ),
@@ -973,10 +988,7 @@ class _TeamLabel extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (tag != null) ...[
-                _WinnerTag(tag!),
-                const SizedBox(height: 5),
-              ],
+              if (tag != null) ...[_WinnerTag(tag!), const SizedBox(height: 5)],
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
@@ -1068,34 +1080,73 @@ class _PopIn extends StatelessWidget {
   );
 }
 
-/// Floating crown at the top of the winning host's camera.
-class _WinnerCrown extends StatelessWidget {
-  const _WinnerCrown({super.key, required this.motion, required this.height});
+/// Crowns the winning camera: the crown on open wings with light behind it.
+class _WinnerCrown extends StatefulWidget {
+  const _WinnerCrown({super.key, required this.height});
 
-  final Animation<double> motion;
   final double height;
 
   @override
+  State<_WinnerCrown> createState() => _WinnerCrownState();
+}
+
+class _WinnerCrownState extends State<_WinnerCrown>
+    with SingleTickerProviderStateMixin {
+  // Counts seconds; the winner is up for half a minute at most. The wings open
+  // at 0.9, once the crown has landed.
+  late final AnimationController _clock = AnimationController(
+    vsync: this,
+    lowerBound: 0.4,
+    upperBound: 60.4,
+    duration: const Duration(seconds: 60),
+  )..forward();
+
+  @override
+  void dispose() {
+    _clock.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return _PopIn(
-      child: AnimatedBuilder(
-        animation: motion,
-        builder: (context, child) => Transform.translate(
-          offset: Offset(0, 2.5 * math.sin(motion.value * math.pi * 4)),
-          child: child,
-        ),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              radius: 0.75,
-              colors: [Color(0x99FFC94D), Color(0x00FFC94D)],
-            ),
-          ),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: height * 0.5),
-            child: CustomPaint(
-              size: Size(height * 1.36, height),
-              painter: const PkCrownPainter(),
+    final h = widget.height;
+    final crown = Size(h * 1.42, h);
+    return Center(
+      child: SizedBox(
+        width: h * 2.2,
+        height: h * 1.5,
+        child: _PopIn(
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _clock,
+              builder: (context, child) => Transform.translate(
+                offset: Offset(0, h * 0.04 * math.sin(_clock.value * 2.6)),
+                child: child,
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  CustomPaint(
+                    size: Size.square(h * 1.9),
+                    painter: PkCrownAuraPainter(clock: _clock),
+                  ),
+                  Positioned(
+                    top: h * 0.3,
+                    child: CustomPaint(
+                      size: Size(h * 2.3, h * 1.05),
+                      painter: PkVictoryWingsPainter(
+                        clock: _clock,
+                        tint: PkArenaColors.goldDeep,
+                      ),
+                    ),
+                  ),
+                  CustomPaint(
+                    size: crown,
+                    painter: PkRoyalCrownPainter(clock: _clock),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1326,14 +1377,32 @@ class _GiftRow extends StatelessWidget {
                   if (coins <= 0)
                     _line(detail, FontWeight.w400)
                   else
-                    Row(
-                      children: [
-                        Flexible(child: _line(detail, FontWeight.w400)),
-                        const SizedBox(width: 3),
-                        const AppCoinIcon(size: 9),
-                        const SizedBox(width: 1),
-                        _line(pkCompactNumber(coins), FontWeight.w700),
-                      ],
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final worth = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const AppCoinIcon(size: 9),
+                            const SizedBox(width: 1),
+                            _line(pkCompactNumber(coins), FontWeight.w700),
+                          ],
+                        );
+                        // Narrow phones keep the coins and drop the name.
+                        if (box.maxWidth < 48) {
+                          return FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: worth,
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Flexible(child: _line(detail, FontWeight.w400)),
+                            const SizedBox(width: 3),
+                            worth,
+                          ],
+                        );
+                      },
                     ),
                 ],
               ),

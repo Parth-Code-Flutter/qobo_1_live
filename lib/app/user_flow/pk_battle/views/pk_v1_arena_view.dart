@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/live_broadcast/controllers/live_broadcast_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_v1_battle_widgets.dart';
@@ -373,7 +374,7 @@ class PkV1ArenaView extends GetView<PkV1Controller> {
         children: [
           Expanded(
             child: appButton(
-              onPressed: () => _openGiftPicker(a, b),
+              onPressed: () => _openGiftPicker(),
               buttonText: 'Send Gift',
               isGradient: true,
               gradientColors: const [pkGold, pkRed],
@@ -650,16 +651,9 @@ class PkV1ArenaView extends GetView<PkV1Controller> {
     );
   }
 
-  void _openGiftPicker(PkSideInfo a, PkSideInfo b) {
-    Get.bottomSheet(
-      PkGiftPickerSheet(
-        controller: controller,
-        sideA: a,
-        sideB: b,
-      ),
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-    );
+  void _openGiftPicker() {
+    if (!Get.isRegistered<LiveBroadcastController>()) return;
+    Get.find<LiveBroadcastController>().openGiftsSheet();
   }
 }
 

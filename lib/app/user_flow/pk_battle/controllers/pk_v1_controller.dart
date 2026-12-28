@@ -168,6 +168,9 @@ class PkV1Controller extends GetxController {
   /// This room's own viewers, kept beside the lists the server sends.
   List<PkAudienceMember> _roomAudience = const [];
 
+  /// True once this phone has read who is in its room.
+  bool _roomAudienceKnown = false;
+
   static const _requestTimeout = Duration(seconds: 8);
 
   /// Longest time seen on the clock; stands in for a missing duration.
@@ -319,6 +322,7 @@ class PkV1Controller extends GetxController {
     _missedGifts.clear();
     _lastGiftAt.clear();
     _roomAudience = const [];
+    _roomAudienceKnown = false;
     _longestRemaining = 0;
     _startingTicks = 0;
     _clockHasRun = false;
@@ -642,6 +646,12 @@ class PkV1Controller extends GetxController {
     if (isLoadingGiftCatalog.value) return;
     isLoadingGiftCatalog.value = true;
     try {
+      await _loadRoomGiftCatalog();
+    } catch (e) {
+      LoggerUtils.logWarning('PkV1: room gift catalog failed — $e');
+    }
+    try {
+      if (giftCatalog.isNotEmpty) return;
       final body = await _repo.getGiftCatalog();
       final data = PkV1Repo.dataOf(body);
       final raw = data['items'] ?? data['gifts'] ?? body?['data'];
@@ -649,11 +659,6 @@ class PkV1Controller extends GetxController {
       if (items.isNotEmpty) giftCatalog.assignAll(items);
     } catch (e) {
       LoggerUtils.logWarning('PkV1: loadGiftCatalog failed — $e');
-    }
-    try {
-      if (giftCatalog.isEmpty) await _loadRoomGiftCatalog();
-    } catch (e) {
-      LoggerUtils.logWarning('PkV1: room gift catalog failed — $e');
     } finally {
       isLoadingGiftCatalog.value = false;
     }
@@ -665,19 +670,14 @@ class PkV1Controller extends GetxController {
     if (giftCatalog.isEmpty) await loadGiftCatalog();
   }
 
-  /// Same gifts as the normal room sheet, when the PK list has none.
+  /// The gifts live streams and rooms use. The PK list is only for when there
+  /// are none.
   Future<void> _loadRoomGiftCatalog() async {
     if (!Get.isRegistered<LiveBroadcastController>()) return;
     final live = Get.find<LiveBroadcastController>();
     if (live.giftCatalog.isEmpty) await live.loadGiftCatalog();
-    giftCatalog.assignAll(
-      _giftsFrom([
-        for (final gift in live.giftCatalog)
-          if (!GiftMediaUtils.isLuckyCategory(gift['category']) &&
-              gift['isLucky'] != 'true')
-            {...gift, 'pkPointValue': gift['price']},
-      ]),
-    );
+    final gifts = _giftsFrom(live.giftCatalog);
+    if (gifts.isNotEmpty) giftCatalog.assignAll(gifts);
   }
 
   List<PkGiftCatalogItem> _giftsFrom(List<dynamic> raw) => raw
@@ -1128,6 +1128,10 @@ class PkV1Controller extends GetxController {
   @visibleForTesting
   void applySessionForTest(PkSession s) => _applySession(s);
 
+  @visibleForTesting
+  void socketEventForTest(String event, Map<String, dynamic> data) =>
+      _onSocketEvent(event, data);
+
   void _applySession(PkSession s, {bool viaActiveApi = false}) {
     if (s.pkId.isEmpty || _celebratedPkIds.contains(s.pkId)) return;
     final previous = session.value;
@@ -1575,36 +1579,43 @@ class PkV1Controller extends GetxController {
     _mergeRoomAudience();
   }
 
-  /// Adds this room's viewers to their side without repeating anyone.
+  /// This room's side shows exactly who is in this room. The server's list also
+  /// names people who left or never came, so it only fills in photos and names.
   void _mergeRoomAudience() {
-    if (session.value == null || _roomAudience.isEmpty) return;
-    final list = isSelfSideA ? sideAAudience : sideBAudience;
+    if (session.value == null || !_roomAudienceKnown) return;
+    final own = isSelfSideA ? sideAAudience : sideBAudience;
+    final other = isSelfSideA ? sideBAudience : sideAAudience;
     final room = _filterAudienceMembers(_roomAudience);
-    PkAudienceMember? inRoom(PkAudienceMember known) =>
-        room.firstWhereOrNull((m) => _idsMatch(m.userId, known.userId));
-    list.assignAll([
-      // A photo or name that arrives later must reach the row on screen too.
-      for (final known in list) _withPhoto(known, inRoom(known)),
+    bool here(PkAudienceMember m) =>
+        room.any((r) => _idsMatch(r.userId, m.userId));
+    own.assignAll([
+      for (final known in own)
+        if (here(known))
+          _withPhoto(
+            known,
+            room.firstWhere((m) => _idsMatch(m.userId, known.userId)),
+          ),
       for (final m in room)
-        if (!list.any((known) => _idsMatch(known.userId, m.userId))) m,
+        if (!own.any((known) => _idsMatch(known.userId, m.userId))) m,
     ]);
+    // Nobody watches from both rooms.
+    if (other.any(here)) other.assignAll(other.where((m) => !here(m)).toList());
   }
 
   /// Push the current live room's audience onto the local host's PK side.
   ///
   /// Opponent-room audience must come from the PK session / socket payload —
   /// this room only knows its own viewers.
-  void syncLocalRoomAudience(List<PkAudienceMember> members) {
+  ///
+  /// [connected] says an empty list really means an empty room. A list that was
+  /// not read yet is empty too.
+  void syncLocalRoomAudience(
+    List<PkAudienceMember> members, {
+    bool connected = false,
+  }) {
     if (session.value == null) return;
-    final list = isSelfSideA ? sideAAudience : sideBAudience;
-    // Drop people who left this room; keep anyone only the server knows about.
-    final left = _roomAudience
-        .where((old) => !members.any((m) => _idsMatch(m.userId, old.userId)))
-        .toList();
     _roomAudience = members;
-    if (left.isNotEmpty) {
-      list.removeWhere((m) => left.any((l) => _idsMatch(l.userId, m.userId)));
-    }
+    if (members.isNotEmpty || connected) _roomAudienceKnown = true;
     _mergeRoomAudience();
   }
 
@@ -2132,16 +2143,25 @@ class PkV1Controller extends GetxController {
         'message': 'This host can’t receive gifts right now.',
       };
     }
-    final body = await _economyRepo.sendGift(
+    Future<Map<String, dynamic>?> post(String room) => _economyRepo.sendGift(
       receiverId: receiverId,
       giftId: gift.id,
-      roomId: roomId,
+      roomId: room,
       quantity: count,
       sessionType: live == null || live.isLiveStreamingSession
           ? 'live_stream'
           : (live.isVideoRoom ? 'video_room' : 'audio_room'),
       isShowLoader: false,
     );
+    var body = await post(roomId);
+    // A live stream has two ids; some servers know only the other one.
+    final other = ownRoom ? (live?.economyGiftRoomIdAlternate ?? '') : '';
+    if (body != null &&
+        other.isNotEmpty &&
+        !isEconomyApiSuccess(body) &&
+        (live?.isGiftRoomContextError(body) ?? false)) {
+      body = await post(other);
+    }
     if (body == null) return null;
     return {...body, 'success': isEconomyApiSuccess(body)};
   }
@@ -2255,9 +2275,8 @@ class PkV1Controller extends GetxController {
       animationUrl: pick(e.animationUrl, gift.animationUrl),
       soundUrl: pick(e.soundUrl, gift.soundUrl),
       quantity: e.quantity,
-      pkPoints: e.pkPoints > 0
-          ? e.pkPoints
-          : gift.points * math.max(1, e.quantity),
+      // Its price counts, also when the server says 1 point for any gift.
+      pkPoints: math.max(e.pkPoints, gift.points * math.max(1, e.quantity)),
       senderId: e.senderId,
       senderName: e.senderName,
       senderAvatar: e.senderAvatar,
@@ -3015,6 +3034,7 @@ class PkV1Controller extends GetxController {
             sideB.containsKey('audience_list'))) {
       sideBAudience.assignAll(_filterAudienceMembers(audienceB));
     }
+    _mergeRoomAudience();
 
     // Prefer PK_GIFT_RECEIVED for animation; lastGift is a fallback only.
     final giftRaw = data['lastGift'] ?? data['last_gift'] ?? data['gift'];

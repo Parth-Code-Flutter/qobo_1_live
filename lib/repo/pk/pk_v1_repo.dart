@@ -178,7 +178,7 @@ class PkV1Repo {
     if (body == null && response.statusCode == 404) {
       return {'success': false, 'message': 'PK battle not found'};
     }
-    return body;
+    return body == null ? null : {...body, 'httpStatus': response.statusCode};
   }
 
   /// GET /api/v1/pk/{pkId}/gifts — gift transactions during a battle.

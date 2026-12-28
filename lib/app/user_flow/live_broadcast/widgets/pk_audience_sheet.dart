@@ -13,10 +13,21 @@ typedef PkPerson = ({PkAudienceMember member, PkBattleSide side});
 /// Everyone watching both teams: gifters first, biggest first, nobody twice.
 List<PkPerson> pkAudienceOf(PkV1Controller pk) {
   final seen = <String>{};
+  // A gifter who left is no viewer any more. Only known with both lists.
+  final watching = {
+    for (final m in pk.sideAAudience.followedBy(pk.sideBAudience))
+      ZegoLiveIdUtils.sanitizeUserId(m.userId),
+  };
+  final known = pk.sideAAudience.isNotEmpty && pk.sideBAudience.isNotEmpty;
   final fans = <PkPerson>[
     for (final m in pk.sideATopContributors) (member: m, side: PkBattleSide.a),
     for (final m in pk.sideBTopContributors) (member: m, side: PkBattleSide.b),
   ]..sort((x, y) => y.member.points.compareTo(x.member.points));
+  if (known) {
+    fans.removeWhere(
+      (p) => !watching.contains(ZegoLiveIdUtils.sanitizeUserId(p.member.userId)),
+    );
+  }
   return [
     for (final p in [
       ...fans,

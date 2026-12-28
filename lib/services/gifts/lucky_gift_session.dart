@@ -6,6 +6,7 @@ import 'package:qobo_one_live/services/api_service.dart';
 import 'package:qobo_one_live/services/gifts/lucky_gift_reward.dart';
 import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/utils/api_image_utils.dart';
+import 'package:qobo_one_live/utils/ui_utils/gift_media_utils.dart';
 
 String? _firstText(Map json, List<String> keys) {
   for (final key in keys) {
@@ -14,6 +15,18 @@ String? _firstText(Map json, List<String> keys) {
   }
   return null;
 }
+
+bool _hasText(dynamic value) => (value?.toString().trim() ?? '').isNotEmpty;
+
+const _iconKeys = [
+  'thumbnail',
+  'thumbnailUrl',
+  'thumbnail_url',
+  'iconUrl',
+  'icon',
+  'imageUrl',
+  'image',
+];
 
 class LuckyGift {
   LuckyGift.fromJson(Map json)
@@ -26,21 +39,23 @@ class LuckyGift {
       rate = (json['luckyRewardRate'] ?? 0).toString(),
       icon =
           ApiImageUtils.normalize(
-            _firstText(json, const [
-              'thumbnail',
-              'thumbnailUrl',
-              'thumbnail_url',
-              'iconUrl',
-              'icon',
-              'imageUrl',
-              'image',
-            ]),
+            _firstText(json, _iconKeys),
           ) ??
           '🎁',
       animation =
           ApiImageUtils.normalize(
-            (json['animationUrl'] ?? json['animation_url'] ?? json['svgaUrl'])
-                ?.toString(),
+            GiftMediaUtils.playableAnimation(
+              (json['animationUrl'] ?? json['animation_url'] ?? json['svgaUrl'])
+                  ?.toString(),
+              // Only for the server's missing file; no clip stays no clip.
+              _hasText(
+                    json['animationUrl'] ??
+                        json['animation_url'] ??
+                        json['svgaUrl'],
+                  )
+                  ? ApiImageUtils.normalize(_firstText(json, _iconKeys))
+                  : null,
+            ),
           ) ??
           '',
       sound = ApiImageUtils.normalize(
@@ -81,12 +96,18 @@ class LuckyGiftRepo {
       skipUnauthorizedHandling: true,
       isShowLoader: false,
     );
-    if (r == null) return null;
-    final result = Map<String, dynamic>.from(jsonDecode(r.body));
-    if (r.statusCode >= 500) {
-      return null; // Ambiguous outcome: retry identical ID.
+    // Ambiguous outcome: retry identical ID.
+    if (r == null || r.statusCode >= 500) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(r.body));
+    } catch (_) {
+      // A page instead of an answer. A 4xx one took no money.
+      if (r.statusCode < 400) return null;
+      return {
+        'success': false,
+        'message': 'Lucky gifts are not available right now.',
+      };
     }
-    return result;
   }
 }
 
@@ -107,6 +128,7 @@ class LuckyGiftSession extends ChangeNotifier {
     required this.token,
     required this.isOwner,
     required this.onSuccess,
+    this.onProblem,
     DateTime Function()? clock,
   }) : clock = clock ?? DateTime.now;
 
@@ -117,6 +139,9 @@ class LuckyGiftSession extends ChangeNotifier {
   final String token;
   final bool Function() isOwner;
   final void Function(LuckyGift gift, Map data, String host) onSuccess;
+
+  /// Why a send did not go through.
+  final void Function(String message)? onProblem;
   final DateTime Function() clock;
   List<LuckyGift> gifts = [];
   bool loading = false, busy = false, _disposed = false;
@@ -191,7 +216,12 @@ class LuckyGiftSession extends ChangeNotifier {
   }
 
   void tap(LuckyGift gift, {String host = '', String channel = ''}) {
-    if (_disposed || !isOwner() || needsRetry) return;
+    if (_disposed || !isOwner()) return;
+    // Settle the uncertain send first. Later taps used to do nothing at all.
+    if (needsRetry) {
+      unawaited(retry());
+      return;
+    }
     if (_queue.length >= 20) {
       message = 'Please wait for your queued gifts.';
       _notify();
@@ -235,6 +265,26 @@ class LuckyGiftSession extends ChangeNotifier {
     return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
   }
 
+  Future<Map<String, dynamic>?> _send(Map<String, dynamic> body) async {
+    try {
+      return await repo.send(body, token).timeout(const Duration(seconds: 30));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _failedOnRoom(Map<String, dynamic>? r) {
+    if (r == null) return true;
+    if (isEconomyApiSuccess(r)) return false;
+    final message = (r['message'] ?? '').toString().toLowerCase();
+    return const [
+      'channel',
+      'room',
+      'stream',
+      'cannot read',
+    ].any(message.contains);
+  }
+
   Future<void> _drain() async {
     if (busy || _disposed || !isOwner()) return;
     busy = true;
@@ -255,19 +305,20 @@ class LuckyGiftSession extends ChangeNotifier {
           if (tap.host.isNotEmpty) 'host_id': tap.host,
           if (tap.channel.isNotEmpty) 'channel_id': tap.channel,
         };
-        Map<String, dynamic>? r;
-        try {
-          r = await repo
-              .send(tap.body!, token)
-              .timeout(const Duration(seconds: 30));
-        } catch (_) {
-          r = null;
-        }
+        var r = await _send(tap.body!);
         if (_disposed || !isOwner()) return;
+        // The same send without the room, for a server that fails on it. The
+        // same clientGiftId is never charged twice.
+        if (tap.body!.containsKey('channel_id') && _failedOnRoom(r)) {
+          tap.body!.remove('channel_id');
+          r = await _send(tap.body!);
+          if (_disposed || !isOwner()) return;
+        }
         if (r == null) {
           message =
               'Confirmation pending. Retry this send before sending more.';
           _queue.clear();
+          onProblem?.call(message);
           break;
         }
         if (!isEconomyApiSuccess(r) || r['data'] is! Map) {
@@ -275,6 +326,7 @@ class LuckyGiftSession extends ChangeNotifier {
           _rewindCombo(tap);
           _queue.clear();
           _pending = null;
+          onProblem?.call(message);
           break;
         }
         final data = Map<String, dynamic>.from(r['data']);

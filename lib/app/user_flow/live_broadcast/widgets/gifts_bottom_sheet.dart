@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
+import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/utils/app_dialogs/common_app_dialog.dart';
@@ -13,9 +15,15 @@ import 'package:qobo_one_live/utils/ui_utils/gift_media_utils.dart';
 
 import '../controllers/live_broadcast_controller.dart';
 import 'gift_icon_widget.dart';
+import 'pk_arena_effects.dart';
 
 class GiftsBottomSheet extends StatefulWidget {
   const GiftsBottomSheet({super.key});
+
+  static int _openForPk = 0;
+
+  /// One at a time in a PK battle, so a double tap does not stack two.
+  static bool get isOpenForPk => _openForPk > 0;
 
   @override
   State<GiftsBottomSheet> createState() => _GiftsBottomSheetState();
@@ -24,6 +32,9 @@ class GiftsBottomSheet extends StatefulWidget {
 class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
   int _selectedTabIndex = 0;
   int _selectedGiftIndex = -1;
+  bool _forPk = false;
+  bool _sendingPk = false;
+  Worker? _pkLockWorker;
 
   @override
   void initState() {
@@ -31,10 +42,29 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
     final controller = Get.find<LiveBroadcastController>();
     controller.loadGiftCatalog();
     controller.loadWalletBalance();
+    _forPk = controller.pkGiftSide.value != null;
+    if (!_forPk) return;
+    GiftsBottomSheet._openForPk++;
+    // The winner is about to show: do not leave this sheet over it.
+    _pkLockWorker = ever(Get.find<PkV1Controller>().interactionsLocked, (
+      locked,
+    ) {
+      if (locked && mounted) _close();
+    });
+  }
+
+  /// Closes this sheet only. Get.back would close an open toast instead.
+  void _close() {
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive) {
+      Navigator.of(context).removeRoute(route);
+    }
   }
 
   @override
   void dispose() {
+    if (_forPk) GiftsBottomSheet._openForPk--;
+    _pkLockWorker?.dispose();
     if (Get.isRegistered<LiveBroadcastController>()) {
       Get.find<LiveBroadcastController>().cancelPendingLuckyGifts();
     }
@@ -65,7 +95,7 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
     final controller = Get.find<LiveBroadcastController>();
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.48,
+      height: MediaQuery.of(context).size.height * (_forPk ? 0.56 : 0.48),
       decoration: const BoxDecoration(
         color: Color(0xFF161622),
         borderRadius: BorderRadius.only(
@@ -85,7 +115,21 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
             ),
           ),
           Spacing.v16,
-          Obx(() => _buildGiftScope(controller)),
+          if (_forPk) ...[
+            Obx(() => _buildPkTeams(controller)),
+            Spacing.v8,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: AppText(
+                text: controller.giftSheetDescription,
+                fontSize: TextStyles.k10FontSize,
+                color: kColorHint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ] else
+            Obx(() => _buildGiftScope(controller)),
           Spacing.v10,
           Obx(() => _buildTabBar(controller)),
           Spacing.v12,
@@ -100,6 +144,58 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
             }),
           ),
           Obx(() => _buildBottomBar(controller)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPkTeams(LiveBroadcastController controller) {
+    final battle = Get.find<PkV1Controller>().session.value;
+    final picked = controller.pkGiftSide.value;
+    Widget team(PkBattleSide side) {
+      final isB = side == PkBattleSide.b;
+      final color = isB ? PkArenaColors.sideB : PkArenaColors.sideA;
+      final name = (isB ? battle?.sideB : battle?.sideA)?.displayName ?? '';
+      final selected = picked == side;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: GestureDetector(
+            onTap: () => controller.selectPkGiftSide(side),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                color: color.withValues(alpha: selected ? 0.75 : 0.16),
+                border: Border.all(
+                  color: selected ? kColorWhite : color.withValues(alpha: 0.6),
+                  width: selected ? 1.6 : 1,
+                ),
+              ),
+              child: SemiBoldText(
+                text:
+                    'Team ${isB ? 'B' : 'A'} · ${name.isEmpty ? 'Host' : name}',
+                fontSize: TextStyles.k12FontSize,
+                color: kColorWhite,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          team(PkBattleSide.a),
+          Spacing.h10,
+          team(PkBattleSide.b),
         ],
       ),
     );
@@ -154,10 +250,11 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
             onTap: () {
               // Lucky uses the same preview sheet in audio, video, and live.
               if (GiftMediaUtils.isLuckyCategory(tabs[index])) {
+                final side = _forPk ? controller.pkGiftSide.value : null;
                 Get.back();
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!controller.isClosed) {
-                    controller.openLuckyPreviewSheet();
+                    controller.openLuckyPreviewSheet(pkSide: side);
                   }
                 });
                 return;
@@ -332,13 +429,25 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
                   ),
                 );
                 if (!mounted || combo == null) return;
+                if (_forPk) {
+                  if (_sendingPk) return;
+                  setState(() => _sendingPk = true);
+                  final sent = await controller.sendPkGift(
+                    gift,
+                    comboCount: combo,
+                  );
+                  if (!mounted) return;
+                  setState(() => _sendingPk = false);
+                  if (sent) _close();
+                  return;
+                }
                 await controller.sendGift(
                   gifts[_selectedGiftIndex],
                   comboCount: combo,
                 );
               },
-              buttonText: 'Send',
-              buttonColor: canSend ? Colors.pinkAccent : kColorHint,
+              buttonText: _sendingPk ? 'Sending…' : 'Send',
+              buttonColor: canSend && !_sendingPk ? Colors.pinkAccent : kColorHint,
               borderRadius: 20,
             ),
           ),

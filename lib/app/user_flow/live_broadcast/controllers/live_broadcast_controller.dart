@@ -22,7 +22,6 @@ import 'package:qobo_one_live/repo/user/user_repo.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/controllers/pk_v1_controller.dart';
 import 'package:qobo_one_live/app/user_flow/pk_battle/models/v1/pk_v1_models.dart';
-import 'package:qobo_one_live/app/user_flow/pk_battle/widgets/pk_v1_battle_widgets.dart';
 import 'package:qobo_one_live/services/emojis/emoji_catalog_store.dart';
 import 'package:qobo_one_live/services/gifts/gift_catalog_store.dart';
 import 'package:qobo_one_live/services/pk/pk_live_room_bridge.dart';
@@ -178,6 +177,9 @@ class LiveBroadcastController extends GetxController {
   final selectedGiftReceiverId = RxnString();
   final selectedGiftReceiverName = RxnString();
   final isRoomGiftMode = true.obs;
+
+  /// The team a gift goes to while the gift sheet is open for a PK battle.
+  final pkGiftSide = Rxn<PkBattleSide>();
   final emojiCatalog = <Map<String, String>>[].obs;
   final emojiPackVersion = 1.obs;
   final isLoadingEmojis = false.obs;
@@ -875,7 +877,10 @@ class LiveBroadcastController extends GetxController {
       );
     }
 
-    pk.syncLocalRoomAudience(members);
+    pk.syncLocalRoomAudience(
+      members,
+      connected: isHost.value && isZegoConnected.value,
+    );
   }
 
   /// Main live Express canvas. PK panes borrow preview/play, then hand it back.
@@ -2202,6 +2207,8 @@ class LiveBroadcastController extends GetxController {
   Future<void> _luckyRoomShare = Future<void>.value();
   LuckyGiftSession? _luckySession;
   String _luckyOwner = '';
+  String _luckyToken = '';
+  PkBattleSide? _luckyPkSide;
   final _luckySheetKey = GlobalKey();
   final _luckyTapSound = LuckyTapSound();
 
@@ -2209,15 +2216,38 @@ class LiveBroadcastController extends GetxController {
   Future<LuckyGiftSession?> _ensureLuckySession() async {
     final owner = _currentUserId();
     final token = await LocalStorage.shared.getToken();
-    if (isClosed || token.isEmpty || owner.isEmpty) return null;
-    if (_luckySession != null && _luckyOwner == owner) return _luckySession;
+    if (isClosed) return null;
+    if (token.isEmpty || owner.isEmpty) {
+      _showRoomToast(
+        'Lucky gift not sent',
+        'Please sign in again to send Lucky gifts.',
+        isError: true,
+      );
+      return null;
+    }
+    // A new sign-in needs its own token, or every send is refused.
+    if (_luckySession != null &&
+        _luckyOwner == owner &&
+        _luckyToken == token) {
+      return _luckySession;
+    }
     _luckySession?.dispose();
     _luckyOwner = owner;
+    _luckyToken = token;
     _luckySession = LuckyGiftSession(
       repo: LuckyGiftRepo(),
       token: token,
       isOwner: () => !isClosed && _currentUserId() == owner,
+      // The Lucky sheet shows this itself. Anywhere else it was never seen.
+      onProblem: (message) {
+        if (_luckyPreviewOpen) return;
+        _showRoomToast('Lucky gift not sent', message, isError: true);
+      },
       onSuccess: (gift, data, host) {
+        _applyPkBattleFromEconomyGiftResponse({'data': data});
+        if (!_luckyPreviewOpen) {
+          _playLuckyGiftImageFly(gift: {'icon': gift.icon}, receiverId: host);
+        }
         final reward = data['luckyReward'] is Map
             ? data['luckyReward'] as Map
             : {};
@@ -2291,14 +2321,30 @@ class LiveBroadcastController extends GetxController {
   Future<void> _sendLuckyFromGiftMap(Map<String, String> gift) async {
     final session = await _ensureLuckySession();
     if (session == null || isClosed) return;
+    final to = _luckyTarget(pkGiftSide.value);
+    session.tap(LuckyGift.fromJson(gift), host: to.host, channel: to.channel);
+  }
+
+  /// Who gets a Lucky gift, and the room it belongs to. In a PK battle that is
+  /// the host of [side], the viewer's own team when none was picked.
+  ({String host, String channel}) _luckyTarget(PkBattleSide? side) {
     final owner = _currentUserId();
-    final selected = (selectedGiftReceiverId.value ?? receiverId.value).trim();
-    final receiver = (selected.isEmpty || selected == owner) ? owner : selected;
-    session.tap(
-      LuckyGift.fromJson(gift),
-      host: receiver,
-      channel: economyGiftRoomId,
-    );
+    var host = (selectedGiftReceiverId.value ?? receiverId.value).trim();
+    var channel = economyGiftRoomId;
+    final pk = isInRoomPkActive && Get.isRegistered<PkV1Controller>()
+        ? Get.find<PkV1Controller>()
+        : null;
+    final battle = pk?.session.value;
+    if (pk != null && battle != null) {
+      final team = side ?? pk.defaultGiftSide;
+      final info = team == PkBattleSide.b ? battle.sideB : battle.sideA;
+      if (info.hostId.trim().isNotEmpty) host = info.hostId.trim();
+      if (team != pk.defaultGiftSide && info.roomId.trim().isNotEmpty) {
+        channel = info.roomId.trim();
+      }
+    }
+    // An empty host_id makes the server throw, so the signed-in user is sent.
+    return (host: host.isEmpty ? owner : host, channel: channel);
   }
 
   /// Opens the room game picker. The room stays underneath the game.
@@ -2318,13 +2364,13 @@ class LiveBroadcastController extends GetxController {
     );
   }
 
-  Future<void> openLuckyPreviewSheet() async {
+  Future<void> openLuckyPreviewSheet({PkBattleSide? pkSide}) async {
     if (_luckyPreviewOpen || isClosed) return;
     _luckyPreviewOpen = true;
+    _luckyPkSide = pkSide;
     try {
       final session = await _ensureLuckySession();
       if (session == null) return;
-      final owner = _currentUserId();
       _luckyTapSound.open();
       _luckySession!.resetPreview();
       unawaited(_luckySession!.load());
@@ -2340,7 +2386,6 @@ class LiveBroadcastController extends GetxController {
           },
           onSoundStop: _luckyTapSound.release,
           onSelected: (gift, origin) {
-            final host = selectedGiftReceiverId.value ?? receiverId.value;
             // Visual repetitions never repeat the API request or coin charge.
             // Get.context belongs to Navigator itself, above its Overlay.
             // Resolve effects from the mounted sheet inside that Overlay.
@@ -2363,14 +2408,8 @@ class LiveBroadcastController extends GetxController {
               );
             }
 
-            // No other person selected: still call the send API. An empty
-            // host_id makes the server throw, so the signed-in user is sent.
-            final receiver = (host.isEmpty || host == owner) ? owner : host;
-            _luckySession!.tap(
-              gift,
-              host: receiver,
-              channel: economyGiftRoomId,
-            );
+            final to = _luckyTarget(_luckyPkSide);
+            _luckySession!.tap(gift, host: to.host, channel: to.channel);
           },
         ),
         backgroundColor: Colors.transparent,
@@ -3422,7 +3461,9 @@ class LiveBroadcastController extends GetxController {
     return name?.isNotEmpty == true ? name! : hostName.value;
   }
 
-  String get giftSheetDescription => isRoomGiftMode.value
+  String get giftSheetDescription => pkGiftSide.value != null
+      ? 'The host receives 80% after a 20% platform fee.'
+      : isRoomGiftMode.value
       ? (isAudioVideoRoom
             ? 'Shared equally with others on a mic seat after a 20% fee. You are not included.'
             : 'Shared equally with everyone else in this live after a 20% fee. You are not included.')
@@ -4984,11 +5025,11 @@ class LiveBroadcastController extends GetxController {
         );
 
         // Live: if primary id (often ls_…) is rejected, retry UUID (or vice versa).
-        final alternateRoomId = _economyGiftRoomIdAlternate;
+        final alternateRoomId = economyGiftRoomIdAlternate;
         if (!isEconomyApiSuccess(response) &&
             isLiveStreamingSession &&
             alternateRoomId.isNotEmpty &&
-            _isGiftRoomContextError(response)) {
+            isGiftRoomContextError(response)) {
           response = await postGift(
             roomIdForGift: alternateRoomId,
             giftScope: scope,
@@ -5101,7 +5142,7 @@ class LiveBroadcastController extends GetxController {
     return message.contains('no seated user');
   }
 
-  bool _isGiftRoomContextError(Map<String, dynamic>? response) {
+  bool isGiftRoomContextError(Map<String, dynamic>? response) {
     final message = (response?['message'] ?? '').toString().toLowerCase();
     if (message.isEmpty) return false;
     final giftMissing =
@@ -5338,6 +5379,27 @@ class LiveBroadcastController extends GetxController {
     );
   }
 
+  /// Points the open gift sheet at one team's host.
+  void selectPkGiftSide(PkBattleSide side) {
+    final battle = Get.find<PkV1Controller>().session.value;
+    final host = side == PkBattleSide.b ? battle?.sideB : battle?.sideA;
+    pkGiftSide.value = side;
+    isRoomGiftMode.value = false;
+    selectedGiftReceiverId.value = host?.hostId ?? '';
+    selectedGiftReceiverName.value = host?.displayName ?? '';
+  }
+
+  /// Sends a catalog gift to the chosen team. True once the server took it.
+  Future<bool> sendPkGift(Map<String, String> gift, {int comboCount = 1}) async {
+    final side = pkGiftSide.value;
+    if (side == null || !Get.isRegistered<PkV1Controller>()) return false;
+    return Get.find<PkV1Controller>().sendGiftToSide(
+      gift: PkGiftCatalogItem.fromJson(gift),
+      side: side,
+      quantity: comboCount,
+    );
+  }
+
   void openGiftsSheet({
     String? receiverId,
     String? receiverName,
@@ -5345,6 +5407,7 @@ class LiveBroadcastController extends GetxController {
     bool skipFollowerPkTargetPicker = false,
     PkBattleSide? pkGiftSide,
   }) {
+    final side = pkGiftSide;
     // Hosts cannot gift during an active host-vs-host PK.
     if (isInRoomPkActive && isHost.value) {
       _showRoomToast(
@@ -5369,26 +5432,23 @@ class LiveBroadcastController extends GetxController {
       }
     }
 
-    // Host-vs-host PK: gift to Side A / Side B instead of room-wide gifts.
+    // Host-vs-host PK: the same sheet and gifts, sent to one of the teams.
     if (roomGift && isInRoomPkActive && Get.isRegistered<PkV1Controller>()) {
-      final pk = Get.find<PkV1Controller>();
-      final session = pk.session.value;
-      if (PkGiftPickerSheet.isOpen) return;
+      if (GiftsBottomSheet.isOpenForPk) return;
       // Another sheet used to make this button do nothing at all.
       if (Get.isBottomSheetOpen == true) Get.back<void>();
+      selectPkGiftSide(
+        side ?? Get.find<PkV1Controller>().defaultGiftSide,
+      );
       Get.bottomSheet(
-        PkGiftPickerSheet(
-          controller: pk,
-          sideA: session?.sideA ?? PkSideInfo.empty,
-          sideB: session?.sideB ?? PkSideInfo.empty,
-          initialSide: pkGiftSide ?? pk.defaultGiftSide,
-        ),
+        const GiftsBottomSheet(),
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
         barrierColor: Colors.black.withValues(alpha: 0.6),
       );
       return;
     }
+    this.pkGiftSide.value = null;
 
     final pkPlayers = audioRoomSeats
         .where(
@@ -6779,7 +6839,7 @@ class LiveBroadcastController extends GetxController {
   }
 
   /// Alternate live gift room id when the first send fails (UUID ↔ ls_…).
-  String get _economyGiftRoomIdAlternate {
+  String get economyGiftRoomIdAlternate {
     if (!isLiveStreamingSession) return '';
     final primary = economyGiftRoomId;
     final uuid = _extractBackendRoomId(_roomData)?.trim() ?? '';
