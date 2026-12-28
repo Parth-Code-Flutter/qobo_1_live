@@ -564,7 +564,10 @@ class AgencyOwnerDashboardView extends GetView<AgencyOwnerDashboardController> {
     return EarningsChartCard(
       title: 'Earnings graph',
       subtitle: 'Agency coins, payout, bonus, and commission',
-      totalLabel: formatUsd(coinsToUsd(total + hostBonus)),
+      // Earnings are paid out at the withdrawal rate; the bonus has its own.
+      totalLabel: formatUsd(
+        coinsToDollars(total) + controller.hostRecruitmentEarningsDollars,
+      ),
       icon: Icons.show_chart_rounded,
       points: [
         EarningsChartPoint(

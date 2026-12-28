@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/constants/app_light_theme.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/utils/app_dialogs/common_app_dialog.dart';
@@ -1709,9 +1710,8 @@ class _WalletViewState extends State<WalletView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 25,000 coins = $1 hidden for now.
-          // _coinUsdRateNote(onDark: true),
-          // Spacing.v10,
+          _coinUsdRateNote(onDark: true),
+          Spacing.v10,
           _myCoinsEqualsNote(onDark: true),
           Spacing.v12,
           SizedBox(
@@ -1748,8 +1748,7 @@ class _WalletViewState extends State<WalletView> {
     );
   }
 
-  /// Withdrawal rate: 25,000 coins = $1. Hidden for now.
-  /*
+  /// Withdrawal rate: 25,000 coins = $1.
   Widget _coinUsdRateNote({required bool onDark}) {
     final coins = kCoinsPerDollar.round();
     final coinsText = coins.toString().replaceAllMapped(
@@ -1788,7 +1787,6 @@ class _WalletViewState extends State<WalletView> {
       ),
     );
   }
-  */
 
   /// My Coins at the withdrawal rate, 25,000 = $1. Not the diamond balance.
   Widget _myCoinsEqualsNote({required bool onDark}) {
@@ -1858,9 +1856,8 @@ class _WalletViewState extends State<WalletView> {
                         () => Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // 25,000 coins = $1 hidden for now.
-                            // _coinUsdRateNote(onDark: false),
-                            // Spacing.v12,
+                            _coinUsdRateNote(onDark: false),
+                            Spacing.v12,
                             _myCoinsEqualsNote(onDark: false),
                             Spacing.v12,
                             _withdrawSummaryRow(),
