@@ -10,7 +10,7 @@ import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 /// Green of voice calls and of people who are online.
 const callGreen = Color(0xFF16B877);
 
-/// A person with voice and video call buttons.
+/// A person with voice and video call buttons; the rest opens their profile.
 class CallPersonTile extends GetView<CallsTabController> {
   const CallPersonTile({
     super.key,
@@ -37,6 +37,14 @@ class CallPersonTile extends GetView<CallsTabController> {
 
   @override
   Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => controller.openProfile(seed),
+      child: _tile(),
+    );
+  }
+
+  Widget _tile() {
     return Container(
       margin: const EdgeInsets.only(bottom: 9),
       padding: const EdgeInsets.all(9),
@@ -109,18 +117,24 @@ class CallPersonTile extends GetView<CallsTabController> {
     VoidCallback onTap,
   ) {
     return Obx(
-      () => IconButton(
-        tooltip: label,
-        onPressed: controller.isStartingCall.value || color == null
-            ? null
-            : onTap,
-        icon: CircleAvatar(
-          radius: 20,
-          backgroundColor: (color ?? AppLightUi.muted).withValues(alpha: 0.12),
-          child: Icon(icon, size: 20, color: color ?? AppLightUi.muted),
+      // Greyed out, it still must not open the profile.
+      () => GestureDetector(
+        onTap: () {},
+        child: IconButton(
+          tooltip: label,
+          onPressed: controller.isStartingCall.value || color == null
+              ? null
+              : onTap,
+          icon: CircleAvatar(
+            radius: 20,
+            backgroundColor: (color ?? AppLightUi.muted).withValues(
+              alpha: 0.12,
+            ),
+            child: Icon(icon, size: 20, color: color ?? AppLightUi.muted),
+          ),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 46, height: 48),
         ),
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 46, height: 48),
       ),
     );
   }

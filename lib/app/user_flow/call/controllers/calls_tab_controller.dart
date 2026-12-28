@@ -8,6 +8,7 @@ import 'package:qobo_one_live/app/user_flow/call/views/call_history_view.dart';
 import 'package:qobo_one_live/constants/local_storage_constants.dart';
 import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
+import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/services/pk/pk_invitation_inbox.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
@@ -112,6 +113,15 @@ class CallsTabController extends CallController with WidgetsBindingObserver {
     },
     callType: type,
   );
+
+  void openProfile(String userId) {
+    if (userId.isEmpty) return;
+    searchFocusNode.unfocus();
+    Get.toNamed<void>(
+      Routes.DISCOVER_PUBLIC_PROFILE,
+      arguments: {'userId': userId},
+    );
+  }
 
   void openHostRoom(CallHost host) => joinRoom({
     'roomType': switch (host.category) {

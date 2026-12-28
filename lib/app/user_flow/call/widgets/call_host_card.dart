@@ -12,7 +12,8 @@ const _orange = Color(0xFFFF6A3D);
 
 /// A live host with Audio Call and Video Call buttons.
 ///
-/// The photo and name open the room; a null [onCall] greys the buttons out.
+/// Anywhere else on the card opens the room; without [onCall] the buttons are
+/// greyed out.
 class CallHostCard extends StatelessWidget {
   const CallHostCard({
     super.key,
@@ -29,66 +30,70 @@ class CallHostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onOpen,
+      child: _card(),
+    );
+  }
+
+  Widget _card() {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: AppLightUi.cardDecoration(radius: 18),
       child: Row(
         children: [
-          GestureDetector(onTap: onOpen, child: _photo()),
+          _photo(),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onOpen,
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SemiBoldText(
-                              text: host.name,
-                              fontSize: TextStyles.k14FontSize,
-                              color: AppLightUi.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SemiBoldText(
+                            text: host.name,
+                            fontSize: TextStyles.k14FontSize,
+                            color: AppLightUi.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          const SizedBox(width: 6),
-                          // Shrinks with large text, so the name keeps room.
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 98),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: _badge(),
-                            ),
+                        ),
+                        const SizedBox(width: 6),
+                        // Shrinks with large text, so the name keeps room.
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 98),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _badge(),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          const CircleAvatar(
-                            radius: 3.5,
-                            backgroundColor: Color(0xFFF0365B),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          radius: 3.5,
+                          backgroundColor: Color(0xFFF0365B),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: AppText(
+                            text: host.status,
+                            fontSize: TextStyles.k12FontSize,
+                            color: AppLightUi.body,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: AppText(
-                              text: host.status,
-                              fontSize: TextStyles.k12FontSize,
-                              color: AppLightUi.body,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -227,7 +232,8 @@ class CallHostCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
-            onTap: call == null ? null : () => call(type),
+            // Greyed out, it still must not open the room.
+            onTap: () => call?.call(type),
             child: Container(
               height: 38,
               padding: const EdgeInsets.symmetric(horizontal: 6),

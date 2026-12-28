@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:qobo_one_live/app/bottom_nav/controllers/bottom_nav_controller.dart';
 import 'package:qobo_one_live/app/bottom_nav/views/bottom_nav_view.dart';
 import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
@@ -12,9 +16,13 @@ import 'package:qobo_one_live/app/user_flow/call/models/call_host.dart';
 import 'package:qobo_one_live/repo/call/call_repo.dart';
 import 'package:qobo_one_live/repo/pk/pk_repo.dart';
 import 'package:qobo_one_live/repo/room/room_repo.dart';
+import 'package:qobo_one_live/app/user_flow/live_room/controllers/live_room_controller.dart';
+import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
+import 'package:qobo_one_live/utils/alert_message_utils/alert_message_utils.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
+import 'package:toastification/toastification.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -153,6 +161,21 @@ class _Pk extends PkRepo {
   }
 }
 
+/// The real join code, without the lists of the Live tab.
+class _LiveRooms extends LiveRoomController {
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+}
+
+class _Loader extends AlertMessageUtils {
+  @override
+  void showProgressDialog({String? msg}) {}
+
+  @override
+  void hideProgressDialog() {}
+}
+
 class _Nav extends BottomNavController {
   @override
   // ignore: must_call_super
@@ -175,10 +198,12 @@ void main() {
   late _Pk pk;
   late CallsTabController calls;
   final stored = <String, String>{};
+  final opened = <(String, Map)>[];
 
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     stored.clear();
+    opened.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
@@ -191,6 +216,7 @@ void main() {
           },
         );
     LocalStorage.ensureRegistered();
+    Get.put<AlertMessageUtils>(_Loader());
     await Get.put(
       UserSessionController(),
     ).saveProfile({'id': 'me', 'name': 'Aarav'});
@@ -213,15 +239,30 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      ScreenUtilInit(
-        builder: (_, _) => GetMaterialApp(
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(textScale)),
-            child: child!,
+      ToastificationWrapper(
+        child: ScreenUtilInit(
+          builder: (_, _) => GetMaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: const Scaffold(body: CallsTabView()),
+            getPages: [
+              for (final name in [
+                Routes.LIVE_BROADCAST,
+                Routes.DISCOVER_PUBLIC_PROFILE,
+              ])
+                GetPage(
+                  name: name,
+                  page: () {
+                    opened.add((name, Get.arguments as Map));
+                    return Scaffold(appBar: AppBar(), body: Text('at $name'));
+                  },
+                ),
+            ],
           ),
-          home: const Scaffold(body: CallsTabView()),
         ),
       ),
     );
@@ -442,6 +483,96 @@ void main() {
     await tester.tap(find.byTooltip('Voice call Meera'));
     await tester.pumpAndSettle();
     expect(api.started, ['u9/${ChatCallType.voice.name}']);
+  });
+
+  testWidgets('each live card opens its own room', (tester) async {
+    Get.put<LiveRoomController>(_LiveRooms());
+    goLive();
+    final joins = <(String, Map)>[];
+    final client = MockClient((request) async {
+      joins.add((request.url.path, jsonDecode(request.body) as Map));
+      return http.Response(jsonEncode({'statusCode': 1, 'data': {}}), 200);
+    });
+    await http.runWithClient(() async {
+      await show(tester);
+      for (final (count, name, roomId, type) in [
+        (1, 'Priya', 's1', 'LIVE_STREAM'),
+        (2, 'Neha', 'v1', 'VIDEO'),
+        (3, 'Rohan', 'a1', 'AUDIO'),
+      ]) {
+        // The gap above the call buttons, not the name itself.
+        final button = tester.getRect(
+          find.bySemanticsLabel('Audio Call $name'),
+        );
+        await tester.tapAt(button.topLeft - const Offset(-60, 4));
+        // The video engine gets a few seconds to shut down first.
+        for (var i = 0; i < 20 && opened.length < count; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.pumpAndSettle();
+        final (route, args) = opened.last;
+        expect(route, Routes.LIVE_BROADCAST, reason: name);
+        expect(args['roomType'], type);
+        expect(args['isHost'], isFalse);
+        expect((args['roomData'] as Map)['room_id'], roomId);
+        if (type == 'LIVE_STREAM') {
+          expect((args['roomData'] as Map)['zegoLiveId'], 'ls_1');
+        }
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+    }, () => client);
+    expect(joins.map((j) => j.$1), [
+      '/api/live-streaming/join',
+      '/api/room/join',
+      '/api/room/join',
+    ]);
+    expect(opened, hasLength(3));
+    expect(api.started, isEmpty);
+  });
+
+  testWidgets('a room that has ended says so and opens nothing', (
+    tester,
+  ) async {
+    Get.put<LiveRoomController>(_LiveRooms());
+    rooms.lists['audio'] = [_room('a1', 'Rohan', type: 'audio')];
+    await http.runWithClient(
+      () async {
+        await show(tester);
+        await tester.tap(find.text('Rohan'));
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        expect(find.text('This room has ended'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 10));
+      },
+      () => MockClient(
+        (_) async => http.Response(
+          jsonEncode({'statusCode': 0, 'message': 'This room has ended'}),
+          200,
+        ),
+      ),
+    );
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('history and search rows open the profile', (tester) async {
+    api.history = [_call('1', 'Asha')];
+    await showHistory(tester);
+    await tester.tap(find.text('Asha'));
+    await tester.pumpAndSettle();
+    expect(opened.last.$1, Routes.DISCOVER_PUBLIC_PROFILE);
+    expect(opened.last.$2['userId'], 'u-Asha');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'me');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Meera'));
+    await tester.pumpAndSettle();
+    expect(opened.last.$2['userId'], 'u9');
   });
 
   testWidgets('fits a small phone with large text', (tester) async {
