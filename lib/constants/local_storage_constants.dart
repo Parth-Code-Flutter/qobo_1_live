@@ -46,3 +46,6 @@ const String kStorageChatCallHistory = 'chat_call_history_cache';
 
 /// Partners for whom `POST /api/chat/send` succeeded (one-time thread bootstrap).
 const String kStorageChatSendInit = 'chat_send_init_targets';
+
+/// Newest missed call each user has seen in the Calls tab, by user id.
+const String kStorageCallsSeenMarks = 'calls_seen_marks';

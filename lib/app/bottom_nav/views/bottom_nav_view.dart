@@ -3,6 +3,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
+import 'package:qobo_one_live/app/user_flow/call/views/calls_tab_view.dart';
 import 'package:qobo_one_live/app/user_flow/discover/discover_tab/views/discover_tab_view.dart';
 import 'package:qobo_one_live/app/user_flow/live_room/views/live_room_view.dart';
 import 'package:qobo_one_live/app/user_flow/live_room/views/rooms_tab_view.dart';
@@ -29,16 +31,10 @@ class BottomNavView extends GetView<BottomNavController> {
   static const _messages = Color(0xFFFF5388);
   static const _profile = Color(0xFFFFD700);
   static const _livePink = Color(0xFFFF2A7A);
-  static const _liveRose = Color(0xFFE11D48);
-  static const _liveViolet = Color(0xFF8017DE);
+  static const _calls = Color(0xFF3DE8A0);
 
   /// Opaque bar content height (home-indicator inset is added separately).
   static const double barHeight = 72;
-
-  /// How far the Live FAB sits above the bar top.
-  static const double liveFabLift = 18;
-
-  static const double liveFabSize = 56;
 
   static const _tabs = <({
     String label,
@@ -60,6 +56,13 @@ class BottomNavView extends GetView<BottomNavController> {
       offIcon: kNavRoomsOff,
       icon: null,
       accent: _rooms,
+    ),
+    (
+      label: 'Calls',
+      onIcon: '',
+      offIcon: '',
+      icon: Icons.call_rounded,
+      accent: _calls,
     ),
     (
       label: 'Discover',
@@ -90,7 +93,7 @@ class BottomNavView extends GetView<BottomNavController> {
 
     return Scaffold(
       backgroundColor: kColorLavenderBg,
-      // FAB lifts into the body; body is padded so list content isn't covered.
+      // The body is padded so list content isn't covered.
       extendBody: true,
       body: Obx(() {
         final navVisible = !controller.permissionBlocked.value;
@@ -110,11 +113,12 @@ class BottomNavView extends GetView<BottomNavController> {
               fit: StackFit.expand,
               children: [
                 switch (controller.selectedIndex.value) {
-                  0 => const LiveRoomView(),
-                  1 => const RoomsTabView(),
-                  2 => const DiscoverTabView(),
-                  3 => const MessagesTabView(),
-                  4 => ProfileTabView(
+                  BottomNavController.goLiveTabIndex => const LiveRoomView(),
+                  BottomNavController.roomsTabIndex => const RoomsTabView(),
+                  BottomNavController.callsTabIndex => const CallsTabView(),
+                  BottomNavController.discoverTabIndex => const DiscoverTabView(),
+                  BottomNavController.messagesTabIndex => const MessagesTabView(),
+                  BottomNavController.profileTabIndex => ProfileTabView(
                       onLogoutPressed: controller.onLogoutPressed,
                     ),
                   _ => Spacing.shrink,
@@ -224,10 +228,7 @@ class _SparkBottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Extra top space so the elevated Live FAB isn't clipped by the scaffold.
-    final topLift = BottomNavView.liveFabLift;
-    final totalHeight =
-        topLift + BottomNavView.barHeight + bottomInset;
+    final totalHeight = BottomNavView.barHeight + bottomInset;
 
     return SizedBox(
       height: totalHeight,
@@ -265,16 +266,6 @@ class _SparkBottomNavBar extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: List.generate(tabs.length, (i) {
-                        final isCenter =
-                            i == BottomNavController.discoverTabIndex;
-                        if (isCenter) {
-                          return Expanded(
-                            child: _LiveLabelSlot(
-                              selected: selectedIndex == i,
-                              onTap: () => onTap(i),
-                            ),
-                          );
-                        }
                         return Expanded(
                           child: _SideTab(
                             label: tabs[i].label,
@@ -283,8 +274,13 @@ class _SparkBottomNavBar extends StatelessWidget {
                             icon: tabs[i].icon,
                             accent: tabs[i].accent,
                             selected: selectedIndex == i,
-                            showMessageBadge:
-                                i == BottomNavController.messagesTabIndex,
+                            badgeCount: switch (i) {
+                              BottomNavController.messagesTabIndex =>
+                                _messagesUnreadCount,
+                              BottomNavController.callsTabIndex =>
+                                _missedCallsCount,
+                              _ => null,
+                            },
                             onTap: () => onTap(i),
                           ),
                         );
@@ -295,23 +291,15 @@ class _SparkBottomNavBar extends StatelessWidget {
               ),
             ),
           ),
-          // Center column keeps equal spacing; Discover chrome is drawn as one unit below.
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: bottomInset + 6,
-            child: Center(
-              child: _LiveFabWithLabel(
-                selected: selectedIndex == BottomNavController.discoverTabIndex,
-                onTap: () => onTap(BottomNavController.discoverTabIndex),
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
 }
+
+int _missedCallsCount() => Get.isRegistered<CallsTabController>()
+    ? Get.find<CallsTabController>().missedCount.value
+    : 0;
 
 int _messagesUnreadCount() {
   if (!Get.isRegistered<MessagesTabController>()) return 0;
@@ -331,7 +319,7 @@ class _SideTab extends StatelessWidget {
     required this.accent,
     required this.selected,
     required this.onTap,
-    this.showMessageBadge = false,
+    this.badgeCount,
   });
 
   final String label;
@@ -341,7 +329,9 @@ class _SideTab extends StatelessWidget {
   final Color accent;
   final bool selected;
   final VoidCallback onTap;
-  final bool showMessageBadge;
+
+  /// Read inside an [Obx]; null for a tab that never has a badge.
+  final int Function()? badgeCount;
 
   @override
   Widget build(BuildContext context) {
@@ -384,12 +374,12 @@ class _SideTab extends StatelessWidget {
                       width: 26,
                       height: 26,
                     ),
-                  if (showMessageBadge)
+                  if (badgeCount != null)
                     Positioned(
                       right: -2,
                       top: -4,
                       child: Obx(() {
-                        final count = _messagesUnreadCount();
+                        final count = badgeCount!();
                         if (count <= 0) return const SizedBox.shrink();
                         final label = count > 9 ? '9+' : '$count';
                         return Container(
@@ -451,133 +441,6 @@ class _SideTab extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Center slot — empty hit target; label lives under the FAB column.
-class _LiveLabelSlot extends StatelessWidget {
-  const _LiveLabelSlot({required this.selected, required this.onTap});
-
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: const SizedBox.expand(),
-    );
-  }
-}
-
-/// Live circle + "Live" caption + active dot as one column (caption always under icon).
-class _LiveFabWithLabel extends StatelessWidget {
-  const _LiveFabWithLabel({required this.selected, required this.onTap});
-
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _LiveFabButton(selected: selected),
-          const SizedBox(height: 4),
-          Text(
-            'Discover',
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 10,
-              height: 1.2,
-              letterSpacing: -0.2,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? BottomNavView._discover : BottomNavView._idle,
-            ),
-          ),
-          const SizedBox(height: 3),
-          SizedBox(
-            height: 4,
-            child: AnimatedOpacity(
-              opacity: selected ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
-              child: Container(
-                width: 4,
-                height: 4,
-                decoration: const BoxDecoration(
-                  color: BottomNavView._discover,
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LiveFabButton extends StatelessWidget {
-  const _LiveFabButton({required this.selected});
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      width: BottomNavView.liveFabSize,
-      height: BottomNavView.liveFabSize,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: selected
-            ? const LinearGradient(
-                begin: Alignment(-0.6, -1),
-                end: Alignment(0.8, 1),
-                colors: [
-                  BottomNavView._livePink,
-                  BottomNavView._liveRose,
-                  BottomNavView._liveViolet,
-                ],
-              )
-            : null,
-        color: selected ? null : const Color(0xFF1C153B),
-        border: Border.all(
-          color: selected
-              ? kColorWhite.withValues(alpha: 0.40)
-              : BottomNavView._idle.withValues(alpha: 0.55),
-          width: selected ? 2 : 1.5,
-        ),
-        boxShadow: selected
-            ? [
-                BoxShadow(
-                  color: BottomNavView._livePink.withValues(alpha: 0.45),
-                  blurRadius: 22,
-                  offset: const Offset(0, 8),
-                ),
-              ]
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: SvgPicture.asset(
-          selected ? kNavDiscoverOn : kNavDiscoverOff,
-          width: 28,
-          height: 28,
         ),
       ),
     );

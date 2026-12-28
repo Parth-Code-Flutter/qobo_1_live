@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
 import 'package:qobo_one_live/app/user_flow/discover/discover_tab/controllers/discover_tab_controller.dart';
 import 'package:qobo_one_live/app/user_flow/live_room/controllers/live_room_controller.dart';
 import 'package:qobo_one_live/app/user_flow/messages/messages_tab/controllers/messages_tab_controller.dart';
@@ -9,7 +10,6 @@ import 'package:qobo_one_live/app/user_flow/messages/messages_tab/models/social_
 import 'package:qobo_one_live/app/user_flow/messages/messages_tab/widgets/match_user_sheet.dart';
 import 'package:qobo_one_live/constants/status_code_constants.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
-import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/repo/auth/auth_repo.dart';
 import 'package:qobo_one_live/services/agency_session_controller.dart';
 import 'package:qobo_one_live/services/chat/chat_incoming_call_coordinator.dart';
@@ -40,39 +40,10 @@ class BottomNavController extends GetxController {
 
   static const int goLiveTabIndex = 0;
   static const int roomsTabIndex = 1;
-  static const int discoverTabIndex = 2;
-  static const int messagesTabIndex = 3;
-  static const int profileTabIndex = 4;
-
-  /// Bottom-nav tabs.
-  final items =
-      const <({String label, String iconPath, String selectedIconPath})>[
-        (
-          label: 'Live',
-          iconPath: kIconVideoCamera,
-          selectedIconPath: kIconVideoCamera,
-        ),
-        (
-          label: 'Rooms',
-          iconPath: kIconLiveRoom,
-          selectedIconPath: kIconLiveRoomEnable,
-        ),
-        (
-          label: 'Discover',
-          iconPath: kIconDiscover,
-          selectedIconPath: kIconDiscoverEnable,
-        ),
-        (
-          label: 'Messages',
-          iconPath: kIconChat,
-          selectedIconPath: kIconChatEnable,
-        ),
-        (
-          label: 'Profile',
-          iconPath: kIconUser,
-          selectedIconPath: kIconUserEnable,
-        ),
-      ];
+  static const int callsTabIndex = 2;
+  static const int discoverTabIndex = 3;
+  static const int messagesTabIndex = 4;
+  static const int profileTabIndex = 5;
 
   @override
   void onInit() {
@@ -90,6 +61,13 @@ class BottomNavController extends GetxController {
     // Keep the messages list listening while any tab is open, not only
     // after the user lands on Messages.
     Get.find<MessagesTabController>();
+    _refreshCalls(isOpen: false);
+  }
+
+  /// Keeps the missed-call badge right, and the hosts of an open Calls tab.
+  void _refreshCalls({required bool isOpen}) {
+    if (!Get.isRegistered<CallsTabController>()) return;
+    unawaited(Get.find<CallsTabController>().refreshTab(isOpen: isOpen));
   }
 
   @override
@@ -319,6 +297,7 @@ class BottomNavController extends GetxController {
 
   void _applyTabSelection(int index) {
     selectedIndex.value = index;
+    _refreshCalls(isOpen: index == callsTabIndex);
     if (index == discoverTabIndex &&
         Get.isRegistered<DiscoverTabController>()) {
       Get.find<DiscoverTabController>().refreshOnTabSelected();

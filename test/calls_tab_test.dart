@@ -1,0 +1,489 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:qobo_one_live/app/bottom_nav/controllers/bottom_nav_controller.dart';
+import 'package:qobo_one_live/app/bottom_nav/views/bottom_nav_view.dart';
+import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
+import 'package:qobo_one_live/app/user_flow/call/views/calls_tab_view.dart';
+import 'package:qobo_one_live/app/user_flow/messages/messages_tab/controllers/messages_tab_controller.dart';
+import 'package:qobo_one_live/app/user_flow/call/models/call_host.dart';
+import 'package:qobo_one_live/repo/call/call_repo.dart';
+import 'package:qobo_one_live/repo/pk/pk_repo.dart';
+import 'package:qobo_one_live/repo/room/room_repo.dart';
+import 'package:qobo_one_live/services/chat/chat_call_service.dart';
+import 'package:qobo_one_live/services/user_session_controller.dart';
+import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+final _now = DateTime.now();
+
+_Json _call(
+  String id,
+  String name, {
+  String direction = 'incoming',
+  String status = 'completed',
+  String type = 'voice',
+  int seconds = 0,
+  int daysAgo = 0,
+  String kind = 'direct_call',
+}) => {
+  'id': id,
+  'kind': kind,
+  'direction': direction,
+  'status': status,
+  'callType': type,
+  'peer': {'userId': 'u-$name', 'name': name, 'isOnline': true},
+  'startedAt': DateTime(
+    _now.year,
+    _now.month,
+    _now.day - daysAgo,
+    0,
+    int.parse(id),
+  ).toUtc().toIso8601String(),
+  'durationSeconds': seconds,
+};
+
+class _Calls extends CallRepo {
+  List<_Json> history = [];
+  bool online = true;
+  final started = <String>[];
+  final filters = <String>[];
+
+  @override
+  Future<_Json?> getHistory({
+    String filter = 'all',
+    String callType = 'all',
+    int page = 1,
+    int limit = 30,
+    bool isShowLoader = false,
+  }) async {
+    if (!online) return null;
+    filters.add('$filter/$callType');
+    return {
+      'statusCode': 1,
+      'data': [
+        for (final c in history)
+          if (c['callType'] == callType) c,
+      ],
+    };
+  }
+
+  @override
+  Future<_Json?> searchUsers({
+    required String query,
+    int page = 1,
+    int limit = 20,
+    bool isShowLoader = false,
+  }) async => {
+    'statusCode': 1,
+    'data': [
+      {'userId': 'u9', 'name': 'Meera', 'username': 'meera'},
+      {'userId': 'u8', 'name': 'Tara', 'username': 'tara', 'busy': true},
+    ],
+  };
+
+  @override
+  Future<_Json?> startDirectCall({
+    required String calleeUserId,
+    required String callType,
+    bool isShowLoader = true,
+  }) async {
+    started.add('$calleeUserId/$callType');
+    return {'statusCode': 0, 'message': 'She is offline.'};
+  }
+}
+
+_Json _room(String id, String host, {String? type, int viewers = 0}) => {
+  'id': id,
+  'type': ?type,
+  'name': 'Room $id',
+  'hostId': 'u-$host',
+  'host': {'id': 'u-$host', 'name': host},
+  'viewerCount': viewers,
+  'heatScore': 99999,
+};
+
+class _Rooms extends RoomRepo {
+  final lists = <String, List<_Json>?>{'audio': [], 'video': [], 'live': []};
+
+  _Json? _reply(String type) {
+    final list = lists[type];
+    return list == null ? null : {'statusCode': 1, 'data': list};
+  }
+
+  @override
+  Future<_Json?> listActiveRooms({
+    String? type,
+    String? country,
+    String? category,
+    int page = 1,
+    int limit = 20,
+    bool isShowLoader = true,
+  }) async => _reply(type!);
+
+  @override
+  Future<_Json?> listLiveStreaming({
+    String? category,
+    String? search,
+    int page = 1,
+    int limit = 20,
+    bool isShowLoader = false,
+  }) async => _reply('live');
+}
+
+class _Pk extends PkRepo {
+  _Json? battle;
+  final asked = <String>[];
+
+  @override
+  Future<_Json?> getActivePk({
+    required String roomId,
+    bool isShowLoader = false,
+  }) async {
+    asked.add(roomId);
+    final b = battle;
+    final isIn = b != null && [b['room1Id'], b['room2Id']].contains(roomId);
+    return {
+      'statusCode': 1,
+      'data': {'battle': isIn ? b : null},
+    };
+  }
+}
+
+class _Nav extends BottomNavController {
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+
+  @override
+  // ignore: must_call_super
+  void onReady() {}
+}
+
+class _Messages extends MessagesTabController {
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+}
+
+void main() {
+  late _Calls api;
+  late _Rooms rooms;
+  late _Pk pk;
+  late CallsTabController calls;
+  final stored = <String, String>{};
+
+  setUp(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    stored.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+          (call) async {
+            final args = call.arguments as Map;
+            if (call.method == 'write') {
+              stored['${args['key']}'] = '${args['value']}';
+            }
+            return call.method == 'read' ? stored[args['key']] : null;
+          },
+        );
+    LocalStorage.ensureRegistered();
+    await Get.put(
+      UserSessionController(),
+    ).saveProfile({'id': 'me', 'name': 'Aarav'});
+    api = _Calls();
+    rooms = _Rooms();
+    pk = _Pk();
+    calls = Get.put(
+      CallsTabController(callRepo: api, roomRepo: rooms, pkRepo: pk),
+    );
+  });
+
+  tearDown(Get.reset);
+
+  Future<void> show(
+    WidgetTester tester, {
+    Size size = const Size(390, 844),
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ScreenUtilInit(
+        builder: (_, _) => GetMaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: const Scaffold(body: CallsTabView()),
+        ),
+      ),
+    );
+    await calls.refreshTab(isOpen: true);
+    await tester.pump();
+  }
+
+  Future<void> showHistory(WidgetTester tester) async {
+    await show(tester);
+    await tester.tap(find.byTooltip('Call history'));
+    await tester.pumpAndSettle();
+  }
+
+  void goLive() {
+    rooms.lists['live'] = [
+      {..._room('s1', 'Priya', viewers: 2100), 'liveStreamingId': 'ls_1'},
+    ];
+    rooms.lists['audio'] = [_room('a1', 'Rohan', type: 'audio', viewers: 450)];
+    rooms.lists['video'] = [
+      _room('v1', 'Neha', type: 'video', viewers: 1200),
+      _room('v2', 'me', type: 'video'),
+      // Also in the live-stream list.
+      {..._room('s1', 'Priya', type: 'video'), 'zegoLiveId': 'ls_1'},
+    ]..[1]['host'] = {'id': 'me', 'name': 'Aarav'};
+  }
+
+  List<String> names() => [for (final h in calls.visibleHosts) h.name];
+
+  test('live hosts are listed once, by viewers, without me', () async {
+    goLive();
+    await calls.refreshTab(isOpen: true);
+    expect(names(), ['Priya', 'Neha', 'Rohan']);
+    expect(calls.hosts.map((h) => h.status), [
+      'Live Stream | 2.1k watching',
+      'Live Video Room | 1.2k watching',
+      'Live Audio Room | 450 listening',
+    ]);
+    calls.category.value = CallCategory.live;
+    expect(names(), ['Priya']);
+    calls.category.value = CallCategory.audio;
+    expect(names(), ['Rohan']);
+  });
+
+  test('a battle marks both hosts and is dropped when it ends', () async {
+    goLive();
+    pk.battle = {
+      'id': 'b1',
+      'room1Id': 'ls_1',
+      'room2Id': 'v1',
+      'status': 'active',
+      'remainingSeconds': 100,
+    };
+    await calls.refreshTab(isOpen: true);
+    calls.category.value = CallCategory.pk;
+    expect(names(), ['Priya', 'Neha']);
+    pk.battle = null;
+    await calls.fetchHosts();
+    expect(names(), isEmpty);
+  });
+
+  test('rooms that say whether they battle are not asked', () async {
+    rooms.lists['video'] = [
+      {..._room('v1', 'Neha'), 'isPkActive': true},
+      {..._room('v2', 'Tara'), 'isPkActive': false},
+    ];
+    await calls.fetchHosts();
+    calls.category.value = CallCategory.pk;
+    expect(names(), ['Neha']);
+    expect(pk.asked, isEmpty);
+  });
+
+  test('a list that fails keeps its hosts', () async {
+    goLive();
+    await calls.fetchHosts();
+    rooms.lists
+      ..['audio'] = null
+      ..['video'] = [];
+    await calls.fetchHosts();
+    expect(names(), ['Priya', 'Rohan']);
+    expect(calls.hostsFailed.value, isFalse);
+  });
+
+  testWidgets('a host card calls by voice and by video', (tester) async {
+    goLive();
+    await show(tester);
+    expect(find.text('All (3)'), findsOneWidget);
+    for (final (label, type) in [
+      ('Audio Call', 'voice'),
+      ('Video Call', 'video'),
+    ]) {
+      await tester.tap(find.text(label).at(1));
+      await tester.pumpAndSettle();
+      expect(api.started.last, 'u-Neha/$type');
+      expect(find.text('She is offline.'), findsOneWidget);
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(find.text('PK Battle'));
+    await tester.tap(find.text('PK Battle'));
+    await tester.pumpAndSettle();
+    expect(find.text('No PK battles right now'), findsOneWidget);
+  });
+
+  testWidgets('opening the history clears the badge', (tester) async {
+    await show(tester);
+    api.history = [_call('2', 'Asha', status: 'missed')];
+    await calls.fetchHistory();
+    await tester.pump();
+    expect(calls.missedCount.value, 1);
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Call history'));
+    await tester.pumpAndSettle();
+    expect(calls.missedCount.value, 0);
+    await tester.tap(find.text('Missed'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(calls.historyFilter.value, 'all');
+    expect(calls.missedCount.value, 0);
+  });
+
+  test('only calls are listed, newest first', () async {
+    api.history = [
+      _call('1', 'Asha'),
+      _call('3', 'Room', kind: 'room_join'),
+      _call('5', 'Neha', type: 'video'),
+      _call('4', 'Riya'),
+    ];
+    await calls.refreshTab(isOpen: true);
+    expect(calls.historyItems.map((c) => c['title']), ['Neha', 'Riya', 'Asha']);
+    expect(api.filters, ['all/voice', 'all/video']);
+  });
+
+  test('the badge counts missed calls until the history is opened', () async {
+    api.history = [_call('1', 'Old', status: 'missed', direction: 'missed')];
+    await calls.refreshTab(isOpen: false);
+    expect(calls.missedCount.value, 0, reason: 'first run');
+
+    api.history = [
+      ...api.history,
+      _call('2', 'Asha', status: 'missed'),
+      _call('3', 'Neha', direction: 'missed', type: 'video'),
+      _call('4', 'Riya', status: 'missed', direction: 'outgoing'),
+    ];
+    await calls.refreshTab(isOpen: false);
+    expect(calls.missedCount.value, 2, reason: 'not the call I made');
+
+    await calls.refreshTab(isOpen: true);
+    expect(calls.missedCount.value, 2, reason: 'the history is not open yet');
+  });
+
+  testWidgets('history shows days, details and calls back', (tester) async {
+    api.history = [
+      _call('9', 'Priya', status: 'missed'),
+      _call('8', 'Neha', type: 'video', seconds: 728),
+      _call('7', 'Riya', direction: 'outgoing', status: 'missed'),
+      _call('6', 'Asha', seconds: 65, daysAgo: 1),
+    ];
+    await showHistory(tester);
+    for (final text in [
+      'Today',
+      'Yesterday',
+      'Missed voice call',
+      'Video · 12 min 08 sec',
+      'Voice · No answer',
+      'Voice · 1 min 05 sec',
+      '12:09 AM',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    await tester.tap(find.byTooltip('Video call Priya'));
+    await tester.pumpAndSettle();
+    expect(api.started, ['u-Priya/video']);
+    expect(find.text('She is offline.'), findsOneWidget);
+  });
+
+  testWidgets('a filter asks the server and says when it is empty', (
+    tester,
+  ) async {
+    api.history = [_call('1', 'Asha')];
+    await showHistory(tester);
+    api.history = [];
+    await tester.tap(find.text('Missed'));
+    await tester.pump();
+    await tester.pump();
+    expect(api.filters.last, 'missed/video');
+    expect(find.text('No missed calls'), findsOneWidget);
+    expect(find.text('Asha'), findsNothing);
+  });
+
+  testWidgets('without a connection the calls on screen stay', (tester) async {
+    api.online = false;
+    await showHistory(tester);
+    expect(find.text('Couldn’t load your calls'), findsOneWidget);
+    api
+      ..online = true
+      ..history = [_call('1', 'Asha')];
+    await calls.fetchHistory();
+    await tester.pump();
+    expect(find.text('Asha'), findsOneWidget);
+    api.online = false;
+    await calls.fetchHistory();
+    await tester.pump();
+    expect(find.text('Asha'), findsOneWidget);
+  });
+
+  testWidgets('people search starts a call, but not to a busy person', (
+    tester,
+  ) async {
+    await show(tester);
+    await tester.enterText(find.byType(TextField), 'a');
+    await tester.pump();
+    expect(find.text('No people found'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('@meera'), findsOneWidget);
+    await tester.tap(find.byTooltip('Voice call Tara'));
+    await tester.tap(find.byTooltip('Voice call Meera'));
+    await tester.pumpAndSettle();
+    expect(api.started, ['u9/${ChatCallType.voice.name}']);
+  });
+
+  testWidgets('fits a small phone with large text', (tester) async {
+    api.history = [
+      _call('9', 'A very long display name here', status: 'missed'),
+    ];
+    rooms.lists['live'] = [
+      _room('s1', 'A very long display name here', viewers: 1234567),
+    ];
+    await show(tester, size: const Size(320, 568), textScale: 1.3);
+    expect(find.text('Audio Call'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Call history'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('six flat tabs in order, with the missed badge', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Get.put<MessagesTabController>(_Messages());
+    final nav = Get.put<BottomNavController>(_Nav());
+    nav.selectedIndex.value = BottomNavController.callsTabIndex;
+    await tester.pumpWidget(const GetMaterialApp(home: BottomNavView()));
+    await tester.pump();
+    const labels = [
+      'Live',
+      'Rooms',
+      'Calls',
+      'Discover',
+      'Messages',
+      'Profile',
+    ];
+    final spots = [for (final l in labels) tester.getCenter(find.text(l).last)];
+    expect(spots.map((s) => s.dy).toSet(), hasLength(1));
+    for (var i = 1; i < spots.length; i++) {
+      expect(spots[i].dx, greaterThan(spots[i - 1].dx));
+    }
+    calls.missedCount.value = 12;
+    await tester.pump();
+    expect(find.text('9+'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

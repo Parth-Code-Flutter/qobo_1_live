@@ -19,6 +19,8 @@ import 'package:qobo_one_live/utils/zego_live_id_utils.dart';
 ///
 /// Tabs: 0 Live streaming · 1 Video Rooms · 2 Audio Rooms · 3 Calls (history).
 class CallController extends GetxController {
+  CallController({CallRepo? callRepo}) : callRepo = callRepo ?? CallRepo();
+
   final hubTab = 0.obs;
 
   final rooms = <Map<String, dynamic>>[].obs;
@@ -37,7 +39,7 @@ class CallController extends GetxController {
   Timer? _searchDebounce;
 
   final RoomRepo _roomRepo = RoomRepo();
-  final CallRepo _callRepo = CallRepo();
+  final CallRepo callRepo;
 
   String get currentRoomType {
     switch (hubTab.value) {
@@ -172,14 +174,14 @@ class CallController extends GetxController {
     if (isHistoryLoading.value) return;
     try {
       isHistoryLoading.value = true;
-      final response = await _callRepo.getHistory(
+      final response = await callRepo.getHistory(
         filter: historyFilter.value,
         page: 1,
         limit: 40,
         isShowLoader: false,
       );
 
-      if (!_isApiSuccess(response) || response?['data'] is! List) {
+      if (!isApiSuccess(response) || response?['data'] is! List) {
         historyItems.clear();
         return;
       }
@@ -187,7 +189,7 @@ class CallController extends GetxController {
       historyItems.assignAll(
         (response!['data'] as List)
             .whereType<Map>()
-            .map(_mapHistoryItem)
+            .map(mapHistoryItem)
             .toList(),
       );
     } catch (_) {
@@ -197,11 +199,13 @@ class CallController extends GetxController {
     }
   }
 
-  /// WhatsApp-style call button — voice for voice history, video for video.
+  /// WhatsApp-style call button — voice for voice history, video for video,
+  /// unless [type] names one.
   Future<void> callBackFromHistory(
     BuildContext context,
-    Map<String, dynamic> item,
-  ) async {
+    Map<String, dynamic> item, {
+    ChatCallType? type,
+  }) async {
     final kind = item['kind']?.toString() ?? '';
     if (kind == 'room_join') {
       await _rejoinRoomFromHistory(context, item);
@@ -216,7 +220,13 @@ class CallController extends GetxController {
       AppToast.showError(context, 'User unavailable for callback');
       return;
     }
-    final callType = (item['callType']?.toString() ?? 'voice').toLowerCase();
+    final wasVideo = item['isVideo'] == true;
+    final callType =
+        type ?? (wasVideo ? ChatCallType.video : ChatCallType.voice);
+    // The old price is only right for the same kind of call.
+    final price = (callType == ChatCallType.video) == wasVideo
+        ? item['coinsPerSecond']
+        : null;
     await startDirectCall(
       context,
       user: {
@@ -225,11 +235,11 @@ class CallController extends GetxController {
         'avatar': peer['avatar'],
         'acceptsVoiceCall': true,
         'acceptsVideoCall': true,
-        'voiceCoinsPerSecond': item['coinsPerSecond'],
-        'videoCoinsPerSecond': item['coinsPerSecond'],
+        'voiceCoinsPerSecond': price,
+        'videoCoinsPerSecond': price,
         'busy': false,
       },
-      callType: callType == 'video' ? ChatCallType.video : ChatCallType.voice,
+      callType: callType,
     );
   }
 
@@ -289,13 +299,13 @@ class CallController extends GetxController {
     }
     try {
       isSearchLoading.value = true;
-      final response = await _callRepo.searchUsers(
+      final response = await callRepo.searchUsers(
         query: q,
         page: 1,
         limit: 20,
         isShowLoader: false,
       );
-      if (!_isApiSuccess(response) || response?['data'] is! List) {
+      if (!isApiSuccess(response) || response?['data'] is! List) {
         searchResults.clear();
         return;
       }
@@ -343,7 +353,7 @@ class CallController extends GetxController {
     isStartingCall.value = true;
     String? serverCallId;
     try {
-      final response = await _callRepo.startDirectCall(
+      final response = await callRepo.startDirectCall(
         calleeUserId: userId,
         callType: isVideo ? 'video' : 'voice',
         isShowLoader: true,
@@ -402,7 +412,7 @@ class CallController extends GetxController {
       unawaited(fetchHistory(refresh: true));
     } catch (_) {
       if (serverCallId != null && serverCallId.isNotEmpty) {
-        await _callRepo.endDirectCall(
+        await callRepo.endDirectCall(
           callId: serverCallId,
           reason: 'cancelled',
           isShowLoader: false,
@@ -423,7 +433,7 @@ class CallController extends GetxController {
         (response['data'] as List).isNotEmpty;
   }
 
-  bool _isApiSuccess(Map<String, dynamic>? response) {
+  bool isApiSuccess(Map<String, dynamic>? response) {
     if (response == null) return false;
     final code = response['statusCode'];
     return code == 1 || code == 200 || code == 201;
@@ -500,7 +510,7 @@ class CallController extends GetxController {
     };
   }
 
-  Map<String, dynamic> _mapHistoryItem(Map raw) {
+  Map<String, dynamic> mapHistoryItem(Map raw) {
     final peer = raw['peer'] is Map
         ? Map<String, dynamic>.from(raw['peer'] as Map)
         : <String, dynamic>{};
