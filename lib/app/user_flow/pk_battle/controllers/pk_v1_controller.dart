@@ -2167,6 +2167,13 @@ class PkV1Controller extends GetxController {
 
   /// Celebrate gift + push sender into Top Gifters for the supported side.
   void _presentPkGift(PkGiftEvent raw, {required PkGiftSource source}) {
+    // The server tells everybody before it answers the sender. That answer
+    // shows the gift; showing this one too would count it twice.
+    if (source != PkGiftSource.ownSend &&
+        isSendingGift.value &&
+        _idsMatch(raw.senderId, selfUserId)) {
+      return;
+    }
     if (!_giftDeduper.accept(raw, source: source, selfUserId: selfUserId)) {
       return;
     }
@@ -2550,6 +2557,8 @@ class PkV1Controller extends GetxController {
       return;
     }
     final mapped = _roomScores(data);
+    // Rooms named by another id: ask for the scores instead.
+    if (mapped.isEmpty) unawaited(refreshSession(id));
     final gift = data['lastGift'] ?? data['last_gift'];
     if (gift is Map) {
       mapped['lastGift'] = gift;
@@ -2695,7 +2704,8 @@ class PkV1Controller extends GetxController {
         break;
       case 'PK_SCORE_UPDATE':
       case 'PK_SCORE_UPDATED':
-        _handleScoreUpdate(data);
+        // The scores can come per room instead of per side.
+        _handleScoreUpdate({...data, ..._roomScores(data)});
         break;
       case 'PK_GIFT_RECEIVED':
         try {
@@ -2712,7 +2722,7 @@ class PkV1Controller extends GetxController {
         if (id.isNotEmpty) _loadResult(id);
         break;
       case 'PK_RESULT':
-        final r = PkResult.fromJson(data);
+        final r = _resultFrom(data);
         _applyResult(session.value == null ? r : _withLiveScores(r));
         break;
       case 'PK_CANCELLED':
@@ -2799,10 +2809,10 @@ class PkV1Controller extends GetxController {
         stage.value != PkArenaStage.finished) {
       stage.value = PkArenaStage.starting;
     }
-    final serverMs = data['serverTime'] ?? data['server_time'];
-    if (serverMs is num) {
+    final serverMs = pkServerTimeMs(data);
+    if (serverMs > 0) {
       _serverOffset = DateTime.fromMillisecondsSinceEpoch(
-            serverMs.toInt(),
+            serverMs,
             isUtc: true,
           ).difference(DateTime.now().toUtc());
     }

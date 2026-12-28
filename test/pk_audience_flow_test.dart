@@ -193,6 +193,54 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('teams stay as the server names them in the second room', (
+    tester,
+  ) async {
+    await enterRoom(tester, room: 'room2');
+    final old = _active('v2', s1: 300, s2: 100)['data'] as Map;
+    final battle = <String, dynamic>{
+      ...old['battle'] as Map,
+      'sideA': {'hostId': 'hostA'},
+      'sideB': {'hostId': 'hostB'},
+      'room1': {'room_id': 'room1', 'host_id': 'hostA', 'host_name': 'Priya'},
+      'room2': {'room_id': 'room2', 'host_id': 'hostB', 'host_name': 'Neha'},
+    };
+    final body = <String, dynamic>{
+      'success': true,
+      'data': {'battle': battle},
+    };
+    rooms.active = body;
+    expect(await pk.watchRoomBattle('v2', activeBody: body), isTrue);
+    await tester.pump();
+    final s = pk.session.value!;
+    expect((s.sideA.hostId, s.sideA.roomId), ('hostA', 'room1'));
+    expect((s.sideB.hostId, s.sideB.displayName), ('hostB', 'Neha'));
+    expect((pk.scoreA.value, pk.scoreB.value), (300, 100));
+    expect(pk.defaultGiftSide, PkBattleSide.b);
+    pk.onRoomPkEvent('pk_score_update', {
+      'battle_id': 'v2',
+      'room1Id': 'room1',
+      'room2Id': 'room2',
+      'room1Score': 300,
+      'room2Score': 150,
+      'remainingSeconds': 90,
+      'lastGift': {
+        'transaction_id': 't1',
+        'sender_id': 'amit',
+        'sender_name': 'Amit',
+        'receiver_room_id': 'room2',
+        'gift_id': 'rose',
+        'gift_name': 'Rose',
+        'quantity': 5,
+        'coin_value': 10,
+      },
+    });
+    expect((pk.scoreA.value, pk.scoreB.value), (300, 150));
+    expect(pk.recentGiftsB.single.senderName, 'Amit');
+    expect(pk.recentGiftsA, isEmpty);
+    await leave(tester);
+  });
+
   test('a battle the server calls completed is over', () {
     expect(pkStatusFromRaw('completed'), PkSessionStatus.ended);
   });

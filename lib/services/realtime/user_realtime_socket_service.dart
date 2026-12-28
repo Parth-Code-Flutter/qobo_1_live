@@ -571,6 +571,9 @@ class UserRealtimeSocketService extends GetxController {
       socket.emit('leave_room', id);
       LoggerUtils.logInfo('RealtimeSocket: left PK channel $id');
     }
+    // A battle channel stands for both rooms on the server, so leaving it can
+    // also drop the room the user is still in.
+    if (ids.isNotEmpty) _rejoinActiveRoom();
   }
 
   Future<void> disconnect() async {

@@ -51,6 +51,16 @@ class _Rooms extends RoomRepo {
   }) async => _reply('leave to admin');
 
   @override
+  Future<Map<String, dynamic>?> joinRoom({
+    required String roomId,
+    String? password,
+    String? invitationId,
+    String? joinRequestId,
+    String? sessionType,
+    bool isShowLoader = true,
+  }) async => _reply('join');
+
+  @override
   Future<Map<String, dynamic>?> listSeatRequests({
     required String roomId,
     bool isShowLoader = false,
@@ -69,7 +79,9 @@ Map<String, dynamic> _seats({
 }) => {
   'seats': [
     if (hostPresent)
-      {'seatNo': 1, 'userId': 'priya', 'name': 'Priya', 'role': 'host'},
+      {'seatNo': 1, 'userId': 'priya', 'name': 'Priya', 'role': 'host'}
+    else
+      {'seatNo': 1, 'userId': null, 'name': null, 'role': 'empty'},
     {
       'seatNo': 2,
       'userId': 'asha',
@@ -301,6 +313,22 @@ void main() {
       await enter(tester, 'priya');
       expect(live.isHost.value, isTrue);
       expect(live.hostAway.value, isFalse);
+    });
+  });
+
+  testWidgets('a host the server marked as away joins again, once', (
+    tester,
+  ) async {
+    await room(tester, () async {
+      rooms.seats = _seats(iAmHost: true);
+      await enter(tester, 'priya');
+      expect(rooms.calls, isNot(contains('join')));
+      rooms.seats = _seats(iAmHost: true, hostPresent: false);
+      await live.loadAudioRoomSeats();
+      await live.loadAudioRoomSeats();
+      await tester.pump();
+      expect(rooms.calls.where((c) => c == 'join'), hasLength(1));
+      expect(live.isHost.value, isTrue);
     });
   });
 

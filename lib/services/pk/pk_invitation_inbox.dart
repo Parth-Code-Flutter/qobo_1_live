@@ -182,6 +182,51 @@ String activeBattleIdFromRoomPk(Map<dynamic, dynamic>? body) {
   return _battleId(battle);
 }
 
+/// Teams A and B as the server names them, or null from an older server.
+///
+/// They must not be swapped here: gifts, scores and the result all say "A" for
+/// the host who sent the invitation, on every phone.
+(Map<String, dynamic>, Map<String, dynamic>)? _serverSides(
+  Map<String, dynamic> battle,
+) {
+  Map<String, dynamic>? side(String key) {
+    final raw = battle[key];
+    if (raw is! Map) return null;
+    final out = _stringKeyed(raw);
+    final hostId = _text(out, const ['hostId', 'host_id', 'userId', 'user_id']);
+    if (hostId.isEmpty) return null;
+    var roomId = _text(out, const ['roomId', 'room_id']);
+    for (final n in const [1, 2]) {
+      final rawRoom = battle['room$n'];
+      final room = rawRoom is Map
+          ? _stringKeyed(rawRoom)
+          : const <String, dynamic>{};
+      final id = _text(
+        {...room, ...battle},
+        ['room${n}Id', 'room${n}_id', 'room_id', 'roomId'],
+      );
+      final isThis = _text(room, const ['host_id', 'hostId']) == hostId;
+      if (!isThis && (roomId.isEmpty || id != roomId)) continue;
+      if (roomId.isEmpty) roomId = id;
+      out['score'] ??= _number(battle, ['room${n}Score', 'room${n}_score']);
+      if (_text(out, const ['displayName', 'display_name', 'name']).isEmpty) {
+        out['displayName'] = _text(room, const ['host_name', 'hostName']);
+      }
+      if (_text(out, const ['avatarUrl', 'avatar_url', 'avatar']).isEmpty) {
+        out['avatarUrl'] = _text(room, const ['avatar', 'avatarUrl']);
+      }
+      break;
+    }
+    out['hostId'] = hostId;
+    out['roomId'] = roomId;
+    return out;
+  }
+
+  final a = side('sideA');
+  final b = side('sideB');
+  return a == null || b == null ? null : (a, b);
+}
+
 /// Maps a legacy active-battle payload into the v1 session shape.
 Map<String, dynamic> legacyBattleAsSession({
   required Map<dynamic, dynamic> body,
@@ -195,6 +240,21 @@ Map<String, dynamic> legacyBattleAsSession({
   if (battle == null) return const {};
   final battleId = _battleId(battle);
   if (battleId.isEmpty) return const {};
+
+  final sides = _serverSides(battle);
+  if (sides != null) {
+    final status = _text(battle, const ['status']);
+    return {
+      ...battle,
+      'pkId': battleId,
+      'status': pkStatusFromRaw(status) == PkSessionStatus.unknown
+          ? 'ACTIVE'
+          : status,
+      'startsAt': battle['startsAt'] ?? battle['startedAt'],
+      'sideA': sides.$1,
+      'sideB': sides.$2,
+    };
+  }
 
   final room1 = _text(battle, const ['room1Id', 'room1_id']);
   final room2 = _text(battle, const ['room2Id', 'room2_id']);

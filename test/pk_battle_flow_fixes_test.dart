@@ -405,4 +405,36 @@ void main() {
       now = now.add(const Duration(seconds: 1));
     }
   });
+
+  test('the server number decides which gifts are the same', () {
+    PkGiftEvent gift(String id) => PkGiftEvent.fromJson({
+      'transaction_id': id,
+      'targetSide': 'A',
+      'sender_id': 'amit',
+      'gift_id': 'rose',
+      'gift_name': 'Rose',
+      'quantity': 1,
+      'coin_value': 10,
+    });
+    final now = DateTime(2026);
+    final seen = PkGiftDeduper(now: () => now);
+    bool take(String id, PkGiftSource source) =>
+        seen.accept(gift(id), source: source, selfUserId: 'me');
+
+    // Score message first, then the gift event for the same gift.
+    expect(take('t1', PkGiftSource.scoreUpdate), isTrue);
+    expect(take('t1', PkGiftSource.giftEvent), isFalse);
+    // The same gift again within a second, in either order.
+    expect(take('t2', PkGiftSource.giftEvent), isTrue);
+    expect(take('t2', PkGiftSource.scoreUpdate), isFalse);
+    expect(take('t3', PkGiftSource.scoreUpdate), isFalse);
+    expect(take('t3', PkGiftSource.giftEvent), isTrue);
+  });
+
+  test('server time is read as an ISO date and as a number', () {
+    final ms = DateTime.utc(2026, 12, 27, 10).millisecondsSinceEpoch;
+    expect(pkServerTimeMs({'serverTime': '2026-12-27T10:00:00.000Z'}), ms);
+    expect(pkServerTimeMs({'serverTime': ms}), ms);
+    expect(pkServerTimeMs({}), 0);
+  });
 }

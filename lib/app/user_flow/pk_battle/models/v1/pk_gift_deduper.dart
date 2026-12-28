@@ -21,7 +21,7 @@ class PkGiftDeduper {
 
   /// Own sends still waiting for their copy back, per source.
   final Map<String, List<DateTime>> _ownEchoes = {};
-  final Map<String, ({PkGiftSource source, DateTime at})> _last = {};
+  final Map<String, ({PkGiftSource source, DateTime at, String id})> _last = {};
   bool _hasGiftEvents = false;
 
   void reset() {
@@ -60,24 +60,34 @@ class PkGiftDeduper {
       }
     }
 
-    if (event.eventId.isNotEmpty && !_eventIds.add(event.eventId)) return false;
+    if (_eventIds.contains(event.eventId)) return false;
 
     // Score updates repeat the last gift; the gift event is the better source.
+    // Its id is not marked as seen: the gift event has the same one and may
+    // still be on its way.
     if (source == PkGiftSource.scoreUpdate && _hasGiftEvents) return false;
+    if (event.eventId.isNotEmpty) _eventIds.add(event.eventId);
 
     // Not every source sends the quantity, so it is left out here.
     final seenKey =
         '${event.giftId}|${event.senderId.replaceAll('-', '')}|'
         '${event.targetSide.name}';
     final last = _last[seenKey];
-    if (last != null) {
+    // The server numbers its gifts: another number is another gift.
+    final isOther =
+        last != null &&
+        last.source != PkGiftSource.roomChat &&
+        source != PkGiftSource.roomChat &&
+        last.id.isNotEmpty &&
+        event.eventId.isNotEmpty;
+    if (last != null && !isOther) {
       final age = now.difference(last.at);
       if (last.source != source && age < _otherSourceWindow) return false;
       if (source == PkGiftSource.scoreUpdate && age < _otherSourceWindow) {
         return false;
       }
     }
-    _last[seenKey] = (source: source, at: now);
+    _last[seenKey] = (source: source, at: now, id: event.eventId);
     return true;
   }
 }

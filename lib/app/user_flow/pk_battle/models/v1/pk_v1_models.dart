@@ -152,6 +152,11 @@ DateTime? _date(Map<String, dynamic> j, List<String> keys) {
   return null;
 }
 
+/// `serverTime` in milliseconds, sent as a number or as an ISO date. 0 when the
+/// message has none.
+int pkServerTimeMs(Map<String, dynamic> j) =>
+    _date(j, const ['serverTime', 'server_time'])?.millisecondsSinceEpoch ?? 0;
+
 Map<String, dynamic> _asMap(dynamic raw) {
   if (raw is Map) {
     return raw.map((key, value) => MapEntry(key.toString(), value));
@@ -909,7 +914,7 @@ class PkRtcBridgePayload {
       pkId: _str(j, const ['pkId', 'pk_id']),
       provider: _str(j, const ['provider'], 'ZEGOCLOUD'),
       bridgeChannel: _str(j, const ['bridgeChannel', 'bridge_channel']),
-      serverTimeMs: _int(j, const ['serverTime', 'server_time']),
+      serverTimeMs: pkServerTimeMs(j),
       hostA: PkRtcHostStream.fromJson(_asMap(j['hostA'] ?? j['host_a'])),
       hostB: PkRtcHostStream.fromJson(_asMap(j['hostB'] ?? j['host_b'])),
       audienceSubscription: PkRtcAudienceSubscription.fromJson(
@@ -965,7 +970,7 @@ class PkStateTransition {
       toState: _str(j, const ['toState', 'to_state']),
       durationSec: _int(j, const ['durationSec', 'duration_sec']),
       remainingSec: _int(j, const ['remainingSec', 'remaining_sec']),
-      serverTimeMs: _int(j, const ['serverTime', 'server_time']),
+      serverTimeMs: pkServerTimeMs(j),
       phaseEndsAt: _date(j, const ['phaseEndsAt', 'phase_ends_at']),
       winnerSide: pkSideFromRaw(_str(j, const ['winnerSide', 'winner_side'])),
       winnerId: _str(j, const ['winnerId', 'winner_id']),

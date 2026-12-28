@@ -514,7 +514,7 @@ class LiveBroadcastController extends GetxController {
       isAudioRoom && adminCanRunRoom.value && !_exitReported;
 
   void _applyRoomRunner(dynamic data) {
-    if (data is! Map || !isAudioRoom) return;
+    if (data is! Map || !isAudioRoom || _exitReported) return;
     if (data['adminCanRunRoom'] is bool) {
       adminCanRunRoom.value = data['adminCanRunRoom'] == true;
     }
@@ -529,6 +529,11 @@ class LiveBroadcastController extends GetxController {
       _startSeatRequestPolling();
     }
     if (data['hostPresent'] is! bool) return;
+    if (isHost.value &&
+        data['hostPresent'] == false &&
+        data['currentUserIsHost'] == true) {
+      unawaited(_returnToOwnRoom());
+    }
     final away = data['hostPresent'] == false && !isHost.value;
     final isFirst = !_hostPresenceKnown;
     _hostPresenceKnown = true;
@@ -541,6 +546,26 @@ class LiveBroadcastController extends GetxController {
       away
           ? 'The room stays open with its admin.'
           : 'The host is running the room again.',
+    );
+  }
+
+  DateTime? _returnedToOwnRoomAt;
+  var _leavingToAdmin = false;
+
+  /// The server marks a host as away after 60 seconds without a connection, for
+  /// example with the phone locked. Only joining again undoes that.
+  Future<void> _returnToOwnRoom() async {
+    if (_leavingToAdmin || _exitReported) return;
+    final now = DateTime.now();
+    final last = _returnedToOwnRoomAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 10)) {
+      return;
+    }
+    _returnedToOwnRoomAt = now;
+    await _roomRepo.joinRoom(
+      roomId: audioRoomApiId,
+      sessionType: 'audio_room',
+      isShowLoader: false,
     );
   }
 
@@ -6119,7 +6144,11 @@ class LiveBroadcastController extends GetxController {
             'zego_live_id',
           ],
         );
-    if (eventId == null || eventId.isEmpty) return true;
+    // During a PK this phone also hears the other host's room, so a message that
+    // names no room may be theirs: their "ended" must not close this one.
+    if (eventId == null || eventId.isEmpty) {
+      return !PkLiveRoomBridge.isActive.value;
+    }
     return _eventMatchesThisRoom(eventId, '');
   }
 
@@ -8842,10 +8871,13 @@ class LiveBroadcastController extends GetxController {
 
   /// The host goes, the room stays open with its admin.
   Future<void> leaveRoomToAdmin() async {
-    if (_exitReported) return;
+    if (_exitReported || _leavingToAdmin) return;
+    // A seat refresh meanwhile says the host is away; that must not rejoin.
+    _leavingToAdmin = true;
     final response = await _roomRepo.leaveRoomToAdmin(roomId: audioRoomApiId);
     if (_exitReported || isClosed) return;
     if (!_isApiSuccess(response)) {
+      _leavingToAdmin = false;
       // The admin may have just left. Nothing is closed without asking.
       _showRoomApiError('Leave room', response, 'Unable to leave this room.');
       unawaited(loadAudioRoomSeats());
