@@ -2279,7 +2279,9 @@ class LiveBroadcastController extends GetxController {
             'isTranslated': false,
             'isSystem': true,
           });
-          final context = _luckySheetKey.currentContext;
+          // The sheet may already be closed when the win arrives.
+          final context =
+              _luckySheetKey.currentContext ?? Get.overlayContext;
           if (context != null && context.mounted) {
             LuckyDemoCelebration.show(
               context,
@@ -2321,15 +2323,23 @@ class LiveBroadcastController extends GetxController {
   Future<void> _sendLuckyFromGiftMap(Map<String, String> gift) async {
     final session = await _ensureLuckySession();
     if (session == null || isClosed) return;
-    final to = _luckyTarget(pkGiftSide.value);
+    final to = _luckyTarget(
+      pkGiftSide.value,
+      receiver: selectedGiftReceiverId.value,
+    );
     session.tap(LuckyGift.fromJson(gift), host: to.host, channel: to.channel);
   }
 
   /// Who gets a Lucky gift, and the room it belongs to. In a PK battle that is
-  /// the host of [side], the viewer's own team when none was picked.
-  ({String host, String channel}) _luckyTarget(PkBattleSide? side) {
+  /// the host of [side], the viewer's own team when none was picked. Otherwise
+  /// it is [receiver], or the room's host when nobody was picked.
+  ({String host, String channel}) _luckyTarget(
+    PkBattleSide? side, {
+    String? receiver,
+  }) {
     final owner = _currentUserId();
-    var host = (selectedGiftReceiverId.value ?? receiverId.value).trim();
+    var host = receiver?.trim() ?? '';
+    if (host.isEmpty) host = receiverId.value.trim();
     var channel = economyGiftRoomId;
     final pk = isInRoomPkActive && Get.isRegistered<PkV1Controller>()
         ? Get.find<PkV1Controller>()
@@ -2364,7 +2374,10 @@ class LiveBroadcastController extends GetxController {
     );
   }
 
-  Future<void> openLuckyPreviewSheet({PkBattleSide? pkSide}) async {
+  Future<void> openLuckyPreviewSheet({
+    PkBattleSide? pkSide,
+    String? receiver,
+  }) async {
     if (_luckyPreviewOpen || isClosed) return;
     _luckyPreviewOpen = true;
     _luckyPkSide = pkSide;
@@ -2374,6 +2387,16 @@ class LiveBroadcastController extends GetxController {
       _luckyTapSound.open();
       _luckySession!.resetPreview();
       unawaited(_luckySession!.load());
+      // The balance may have changed since the last Lucky send, for example
+      // after a recharge.
+      session.updateBalance(diamondsBalance.value);
+      unawaited(
+        loadWalletBalance().then((_) {
+          if (!isClosed && identical(_luckySession, session) && !session.busy) {
+            session.updateBalance(diamondsBalance.value);
+          }
+        }),
+      );
       await Get.bottomSheet<void>(
         LuckyPreviewSheet(
           key: _luckySheetKey,
@@ -2408,7 +2431,7 @@ class LiveBroadcastController extends GetxController {
               );
             }
 
-            final to = _luckyTarget(_luckyPkSide);
+            final to = _luckyTarget(_luckyPkSide, receiver: receiver);
             _luckySession!.tap(gift, host: to.host, channel: to.channel);
           },
         ),

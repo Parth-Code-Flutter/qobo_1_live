@@ -19,6 +19,7 @@ import 'package:qobo_one_live/services/emojis/emoji_catalog_store.dart';
 import 'package:qobo_one_live/services/gifts/gift_catalog_store.dart';
 import 'package:qobo_one_live/services/realtime/user_realtime_socket_service.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
+import 'package:qobo_one_live/utils/call_pricing.dart';
 import 'package:qobo_one_live/utils/app_media_permissions.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
 
@@ -185,11 +186,6 @@ class BottomNavController extends GetxController {
             'wallet.diamonds',
             'balances.diamonds',
           ]);
-          final callRate = _profileValue(profile, const [
-            'coinsPerSecond',
-            'coinPerSecond',
-            'callRate',
-          ]);
           final status = _profileValue(profile, const [
             'status',
             'accountStatus',
@@ -206,7 +202,8 @@ class BottomNavController extends GetxController {
             if (diamonds.isNotEmpty) 'Diamonds': _formatProfileNumber(diamonds),
             if (_userSession.agencyCode.isNotEmpty)
               'Agency code': _userSession.agencyCode,
-            if (callRate.isNotEmpty) 'Call rate': '$callRate coins/sec',
+            // One price for every host; the profile's own rate is not used.
+            'Call price': '${CallPricing.callerPerMinute} coins/min',
             if (status.isNotEmpty) 'Status': _titleCase(status),
           };
           return OwnUserSheetData(

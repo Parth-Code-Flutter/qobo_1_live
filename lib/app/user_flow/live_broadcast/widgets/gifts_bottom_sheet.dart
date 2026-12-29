@@ -251,10 +251,14 @@ class _GiftsBottomSheetState extends State<GiftsBottomSheet> {
               // Lucky uses the same preview sheet in audio, video, and live.
               if (GiftMediaUtils.isLuckyCategory(tabs[index])) {
                 final side = _forPk ? controller.pkGiftSide.value : null;
-                Get.back();
+                final to = controller.selectedGiftReceiverId.value;
+                _close();
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!controller.isClosed) {
-                    controller.openLuckyPreviewSheet(pkSide: side);
+                    controller.openLuckyPreviewSheet(
+                      pkSide: side,
+                      receiver: to,
+                    );
                   }
                 });
                 return;

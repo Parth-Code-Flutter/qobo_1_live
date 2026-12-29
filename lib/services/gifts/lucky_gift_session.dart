@@ -176,6 +176,10 @@ class LuckyGiftSession extends ChangeNotifier {
 
   final List<_LuckyTap> _queue = [];
   _LuckyTap? _pending;
+
+  /// How often one send may go unanswered before Lucky opens up again.
+  static const maxUnanswered = 3;
+  int _unanswered = 0;
   bool get needsRetry => _pending != null && !busy;
   int get queued => _queue.length;
   void _notify() {
@@ -184,7 +188,8 @@ class LuckyGiftSession extends ChangeNotifier {
 
   Future<void> load() async {
     loading = true;
-    message = '';
+    // Keep the reason on screen while a send waits for Retry.
+    if (!needsRetry) message = '';
     _notify();
     try {
       final r = await repo.catalog();
@@ -197,7 +202,9 @@ class LuckyGiftSession extends ChangeNotifier {
           .map(LuckyGift.fromJson)
           .where((g) => g.id.isNotEmpty && g.price > 0)
           .toList();
-      if (gifts.isEmpty) message = 'No Lucky gifts available yet.';
+      if (gifts.isEmpty && !needsRetry) {
+        message = 'No Lucky gifts available yet.';
+      }
     } catch (_) {
       message = 'Unable to load Lucky gifts. Please retry.';
     } finally {
@@ -276,6 +283,24 @@ class LuckyGiftSession extends ChangeNotifier {
     ].any(message.contains);
   }
 
+  /// The server says "coins" for the balance this app shows as diamonds.
+  static String _refusal(String? message, LuckyGift gift) {
+    final text = message?.trim() ?? '';
+    if (text.toLowerCase().contains('insufficient')) {
+      return 'Not enough diamonds. You need ${gift.price} to send this gift.';
+    }
+    return text.isEmpty ? 'Lucky gift could not be sent.' : text;
+  }
+
+  /// Reaching the combo is a chance to win, not a win: the server decides.
+  static String _comboNote(LuckyGift gift, int combo) {
+    if (gift.threshold <= 0) return 'Gift sent!';
+    if (combo > 0 && combo % gift.threshold == 0) {
+      return 'Gift sent! No win this time, keep going.';
+    }
+    return 'Gift sent! Combo $combo • ${gift.remaining(combo)} more for a chance to win';
+  }
+
   Future<void> _drain() async {
     if (busy || _disposed || !isOwner()) return;
     busy = true;
@@ -306,14 +331,23 @@ class LuckyGiftSession extends ChangeNotifier {
           if (_disposed || !isOwner()) return;
         }
         if (r == null) {
-          message =
-              'Confirmation pending. Retry this send before sending more.';
           _queue.clear();
+          if (++_unanswered >= maxUnanswered) {
+            // Never lock Lucky for the rest of the room over one send.
+            _unanswered = 0;
+            _rewindCombo(tap);
+            _pending = null;
+            message =
+                'Lucky gift could not be confirmed. Check your balance, then try again.';
+          } else {
+            message = 'No reply from the server. Tap Retry to check this gift.';
+          }
           onProblem?.call(message);
           break;
         }
+        _unanswered = 0;
         if (!isEconomyApiSuccess(r) || r['data'] is! Map) {
-          message = r['message']?.toString() ?? 'Lucky gift could not be sent.';
+          message = _refusal(r['message']?.toString(), tap.gift);
           _rewindCombo(tap);
           _queue.clear();
           _pending = null;
@@ -337,7 +371,7 @@ class LuckyGiftSession extends ChangeNotifier {
             ? 'Previous send confirmed. Refreshing balance…'
             : won
             ? 'You won ${data['luckyRewardCoins'] ?? reward['rewardCoins'] ?? 0} Coins (includes ${data['luckyRewardBonus'] ?? reward['rewardBonus'] ?? 0} bonus)!'
-            : 'Combo ${combos[tap.gift.id]} • ${reward['comboRemaining'] ?? tap.gift.remaining(combos[tap.gift.id] ?? 0)} more for a Lucky win';
+            : _comboNote(tap.gift, combos[tap.gift.id] ?? 0);
         _pending = null;
         onSuccess(tap.gift, data, tap.host);
         _notify();

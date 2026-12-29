@@ -396,7 +396,7 @@ void main() {
         }
 
         await tap();
-        expect(told, ['Insufficient coins']);
+        expect(told.single, contains('Not enough diamonds. You need 10'));
         reply = null;
         await tap();
         expect((told.length, s.needsRetry), (2, true));

@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
@@ -91,6 +92,14 @@ class BottomNavView extends GetView<BottomNavController> {
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
+    // Dark status icons, unless a tab with a coloured header asks for light.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: _shell(context, bottomInset),
+    );
+  }
+
+  Widget _shell(BuildContext context, double bottomInset) {
     return Scaffold(
       backgroundColor: kColorLavenderBg,
       // The body is padded so list content isn't covered.

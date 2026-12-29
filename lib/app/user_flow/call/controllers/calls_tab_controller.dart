@@ -87,12 +87,14 @@ class CallsTabController extends CallController with WidgetsBindingObserver {
     await fetchHistory();
   }
 
-  List<CallHost> get visibleHosts => [
+  List<CallHost> get visibleHosts => hostsIn(category.value);
+
+  List<CallHost> hostsIn(CallCategory category) => [
     for (final host in hosts)
-      if (switch (category.value) {
+      if (switch (category) {
         CallCategory.all => true,
         CallCategory.pk => isInBattle(host),
-        _ => host.category == category.value,
+        _ => host.category == category,
       })
         host,
   ];

@@ -12,6 +12,14 @@ enum CallCategory {
 
   final String label;
   final String roomType;
+
+  /// Fits under a filter icon.
+  String get shortLabel => switch (this) {
+    audio => 'Audio',
+    video => 'Video',
+    live => 'Live',
+    _ => label,
+  };
 }
 
 /// A host who is live now, from the room and live-stream lists.
@@ -79,6 +87,13 @@ class CallHost {
 
   /// As the server sent it, for joining.
   final Map<String, dynamic> room;
+
+  /// Only when the server says so.
+  bool get isVerified {
+    final host = room['host'];
+    return room['isVerified'] == true ||
+        host is Map && host['isVerified'] == true;
+  }
 
   bool get acceptsVoice => room['acceptsVoiceCall'] != false;
   bool get acceptsVideo => room['acceptsVideoCall'] != false;

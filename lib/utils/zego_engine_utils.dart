@@ -30,7 +30,19 @@ abstract final class ZegoEngineUtils {
     await _resetEngine('room-call');
   }
 
-  static Future<void> _resetEngine(String reason) async {
+  /// Goes up each time a reset is asked for.
+  static int get resetCount => _resetCount;
+  static int _resetCount = 0;
+  static Future<void> _resets = Future<void>.value();
+
+  /// One reset at a time: two together can close the engine a new call just
+  /// opened.
+  static Future<void> _resetEngine(String reason) {
+    _resetCount++;
+    return _resets = _resets.then((_) => _runReset(reason));
+  }
+
+  static Future<void> _runReset(String reason) async {
     try {
       await Future<void>(() async {
         try {

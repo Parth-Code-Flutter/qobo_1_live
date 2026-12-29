@@ -37,11 +37,24 @@ class _DatingEmptyHeroState extends State<DatingEmptyHero>
     _pulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
-    )..repeat(reverse: true);
+    );
     _spin = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 9000),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Still when the phone asks for less motion.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+      _spin.stop();
+    } else {
+      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
+      if (!_spin.isAnimating) _spin.repeat();
+    }
   }
 
   @override

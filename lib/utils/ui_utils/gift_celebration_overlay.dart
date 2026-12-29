@@ -26,6 +26,11 @@ class GiftCelebrationOverlay {
   static BuildContext? _dialogContext;
   static Completer<void>? _activeCompleter;
   static final List<_QueuedGiftCelebration> _queue = [];
+  static String? _activeSvgaUrl;
+
+  /// True while this exact network clip is on screen.
+  static bool isPlaying(String svgaUrl) =>
+      isShowing && _activeSvgaUrl == svgaUrl.trim();
 
   /// True while a gift SVGA/badge celebration dialog is on screen.
   static bool get isShowing =>
@@ -59,6 +64,7 @@ class GiftCelebrationOverlay {
       completer.complete();
     }
     _activeCompleter = null;
+    _activeSvgaUrl = null;
   }
 
   /// Shows a non-blocking full-screen gift celebration over the current route.
@@ -91,6 +97,7 @@ class GiftCelebrationOverlay {
     if (!enqueueIfBusy) _queue.clear();
     dismiss();
     _beginCycle();
+    _activeSvgaUrl = svgaUrl?.trim();
 
     final name = giftName?.trim().isNotEmpty == true
         ? giftName!.trim()

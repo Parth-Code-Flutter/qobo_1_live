@@ -291,6 +291,13 @@ abstract final class GiftMediaUtils {
       if (animationUrl.isEmpty) animationUrl = fromCatalog.$1;
       if (soundUrl.isEmpty) soundUrl = fromCatalog.$2;
     }
+    // Lucky gifts are tapped several times a second. Let the clip finish
+    // instead of restarting it on every tap.
+    if (animationUrl.isNotEmpty &&
+        message.contains('[[giftDisplayOnly:1]]') &&
+        GiftCelebrationOverlay.isPlaying(animationUrl)) {
+      return;
+    }
     showCelebration(
       giftName: giftNameFromChatLabel(message),
       animationUrl: animationUrl,

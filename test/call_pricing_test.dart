@@ -18,6 +18,7 @@ import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/call_pricing.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
 import 'package:toastification/toastification.dart';
+import 'package:zego_uikit/zego_uikit.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -250,6 +251,58 @@ void main() {
       await close(tester);
     });
 
+    ZegoUIKitError joinError(int code) => ZegoUIKitError(
+      code: ZegoUIKitErrorCode.roomLoginError,
+      message:
+          'login room error:$code, room id:call-1, large room:false, '
+          '${ZegoUIKitErrorCode.expressErrorCodeDocumentTips}',
+      method: 'joinRoom',
+    );
+
+    testWidgets('a small Zego notice never touches the call', (tester) async {
+      final c = await open(tester, isCaller: true);
+      c.onZegoError(
+        ZegoUIKitError(
+          code: 1006001,
+          message: 'camera busy ${ZegoUIKitErrorCode.expressErrorCodeDocumentTips}',
+          method: 'express-api:enableCamera',
+        ),
+      );
+      c.onCallRoomConnected();
+      c.onZegoError(joinError(1002031));
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.textContaining('5548'), findsNothing);
+      expect(find.textContaining('code'), findsNothing);
+      expect(calls.ended, isEmpty);
+      await at(tester, 10);
+      expect(c.coinsBalance.value, 100000 - 300);
+      await close(tester);
+    });
+
+    for (final caller in [true, false]) {
+      testWidgets(
+        'a room that never opens ends the call, caller: $caller',
+        (tester) async {
+          final c = await open(tester, isCaller: caller);
+          c.onZegoError(joinError(1002035));
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(const Duration(milliseconds: 150));
+          }
+          expect(
+            find.text(
+              'Too many calls right now. Please try again in a moment. '
+              '(code 1002035)',
+            ),
+            findsOneWidget,
+          );
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pump(const Duration(seconds: 1));
+          expect(c.didForceLeaveOutgoingRing, isTrue);
+          await close(tester);
+        },
+      );
+    }
+
     testWidgets('a call ends at 2 hours', (tester) async {
       wallet.coins = 100000000;
       await open(tester, isCaller: true);
@@ -320,12 +373,38 @@ void main() {
       wallet
         ..coins = 0
         ..diamonds = 5000;
-      await open(tester, isCaller: true);
+      final c = await open(tester, isCaller: true);
+      expect(c.coinsBalance.value, 5000);
       await at(tester, 60);
+      expect(c.coinsBalance.value, 3200);
+      await c.loadWalletBalance();
+      expect(c.coinsBalance.value, 3200);
       await tester.pump(const Duration(seconds: 3));
       expect(calls.ended, isEmpty);
       await close(tester);
     });
+
+    for (final video in [false, true]) {
+      testWidgets('5000 coins go down by 30 a second, video: $video', (
+        tester,
+      ) async {
+        wallet.coins = 5000;
+        final c = await open(tester, isCaller: true);
+        c.isVideo.value = video;
+        expect(c.coinsBalance.value, 5000, reason: 'ringing is free');
+        for (final (seconds, left) in [
+          (1, 4970),
+          (10, 4700),
+          (30, 4100),
+          (60, 3200),
+          (90, 2300),
+        ]) {
+          await at(tester, seconds);
+          expect(c.coinsBalance.value, left, reason: '$seconds s');
+        }
+        await close(tester);
+      });
+    }
 
     testWidgets('an unknown wallet never ends a call', (tester) async {
       wallet.fails = true;

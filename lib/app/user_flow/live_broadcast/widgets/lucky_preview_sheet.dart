@@ -176,11 +176,6 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
                         style: const TextStyle(color: gold, fontSize: 11),
                       ),
                     ),
-                    if (s.needsRetry)
-                      TextButton(
-                        onPressed: s.retry,
-                        child: const Text('Retry'),
-                      ),
                   ],
                 ),
               ),
@@ -213,7 +208,7 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
                               for (final gift in s.gifts)
                                 SizedBox(
                                   width: tileWidth,
-                                  child: _giftTile(gift, blocked: s.needsRetry),
+                                  child: _giftTile(gift),
                                 ),
                             ],
                           ),
@@ -228,7 +223,7 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
     ),
   );
 
-  Widget _giftTile(LuckyGift gift, {required bool blocked}) {
+  Widget _giftTile(LuckyGift gift) {
     final active = selected == gift.id;
     final tileKey = _tileKeys.putIfAbsent(gift.id, () => GlobalKey());
     return AnimatedContainer(
@@ -257,7 +252,7 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
-                onTap: blocked ? null : () => _selectGift(gift),
+                onTap: () => _selectGift(gift),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -299,7 +294,8 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
         break;
       }
     }
-    final enabled = chosen != null && !session.needsRetry;
+    final retry = session.needsRetry;
+    final enabled = chosen != null || retry;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
       decoration: BoxDecoration(
@@ -311,7 +307,11 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
-          onTap: enabled ? () => _sendGift(chosen!) : null,
+          onTap: retry
+              ? session.retry
+              : enabled
+              ? () => _sendGift(chosen!)
+              : null,
           child: Ink(
             height: 44,
             decoration: BoxDecoration(
@@ -333,7 +333,7 @@ class _LuckyPreviewSheetState extends State<LuckyPreviewSheet> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  'Send',
+                  retry ? 'Retry' : 'Send',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

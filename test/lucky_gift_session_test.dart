@@ -230,6 +230,33 @@ void main() {
       s.dispose();
     },
   );
+  test('one send without an answer never locks Lucky for good', () async {
+    final repo = FakeLuckyRepo()..fail = true;
+    final s = LuckyGiftSession(
+      repo: repo,
+      token: 'test',
+      isOwner: () => true,
+      onSuccess: (_, __, ___) {},
+    );
+    await s.load();
+    s.tap(s.gifts.first);
+    await settle(s);
+    expect(s.needsRetry, isTrue);
+    // Closing and opening the sheet loads again. The reason must stay.
+    await s.load();
+    expect(s.message, contains('Retry'));
+    await s.retry();
+    await s.retry();
+    expect(s.needsRetry, isFalse);
+    expect(repo.calls.map((c) => c['clientGiftId']).toSet().length, 1);
+    repo.fail = false;
+    s.tap(s.gifts.first);
+    await settle(s);
+    expect(s.combos['heart'], 1);
+    expect(repo.calls.last['combo'], 1);
+    expect(s.message, contains('4 more for a chance to win'));
+    s.dispose();
+  });
   test('account switch suppresses old response and further sends', () async {
     final repo = FakeLuckyRepo();
     var owner = true;
@@ -263,7 +290,7 @@ void main() {
     await settle(s);
     expect(successes, 0);
     expect(s.combos, isEmpty);
-    expect(s.message, 'Insufficient coins');
+    expect(s.message, contains('Not enough diamonds. You need 100'));
     s.dispose();
   });
 }

@@ -174,17 +174,32 @@ class CallMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 56),
+    padding: const EdgeInsets.only(top: 36),
     child: Column(
       children: [
+        // Rings around the icon, like a phone that rings.
         Container(
-          width: 72,
-          height: 72,
-          decoration: const BoxDecoration(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: AppLightUi.ctaGradient,
+            color: AppLightUi.violet.withValues(alpha: 0.07),
           ),
-          child: Icon(icon, size: 32, color: Colors.white),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppLightUi.violet.withValues(alpha: 0.13),
+            ),
+            child: Container(
+              width: 72,
+              height: 72,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppLightUi.ctaGradient,
+              ),
+              child: Icon(icon, size: 32, color: Colors.white),
+            ),
+          ),
         ),
         const SizedBox(height: 16),
         SemiBoldText(

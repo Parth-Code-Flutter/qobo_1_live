@@ -30,6 +30,7 @@ import 'package:qobo_one_live/utils/ui_utils/gift_celebration_overlay.dart';
 import 'package:qobo_one_live/utils/ui_utils/gift_chat_celebration_tracker.dart';
 import 'package:qobo_one_live/utils/ui_utils/gift_media_utils.dart';
 import 'package:qobo_one_live/utils/toast_utils/app_toast.dart';
+import 'package:qobo_one_live/utils/zego_call_error.dart';
 import 'package:qobo_one_live/utils/zego_call_id_utils.dart';
 import 'package:qobo_one_live/utils/zego_engine_utils.dart';
 import 'package:qobo_one_live/utils/zego_live_id_utils.dart';
@@ -138,6 +139,8 @@ class ChatVoiceCallController extends GetxController
   int _callTimeCoinsSpent = 0;
   /// The caller's coins on the server, without this call; null until loaded.
   int? _walletCoins;
+  /// This call is paid from bought coins; decided once, when it opens.
+  bool? _paysWithBoughtCoins;
   bool _lowCoinsWarned = false;
   /// Seconds the caller could pay for, once the coins have run out.
   int? _paidSecondsLimit;
@@ -502,8 +505,27 @@ class ChatVoiceCallController extends GetxController
     }
   }
 
+  bool _callRoomConnected = false;
+
+  void onCallRoomConnected() => _callRoomConnected = true;
+
+  /// Most Zego errors are notices and only logged. A room that never opened
+  /// ends the call: nobody can talk, and the coins must not keep running.
   void onZegoError(Object error) {
     LoggerUtils.logWarning('ChatVoiceCallController: $error');
+    if (isClosed || _callRoomConnected) return;
+    final failed = ZegoCallJoinError.from(error);
+    if (failed == null) return;
+    if (_peerJoined || !isCaller.value) {
+      unawaited(terminateActiveCallSession(toastMessage: failed.message));
+    } else {
+      unawaited(
+        closeOutgoingRing(
+          toastMessage: failed.message,
+          notifyBackendAsMissed: true,
+        ),
+      );
+    }
   }
 
   /// FCM backup: `call_cancelled` / `call_missed` / hang-up while on call UI.
@@ -915,7 +937,10 @@ class ChatVoiceCallController extends GetxController
   }
 
   Future<void> onCallScreenDisposed() async {
+    final resets = ZegoEngineUtils.resetCount;
     await Future<void>.delayed(const Duration(milliseconds: 350));
+    // Another call or room is already opening. Resetting now would close it.
+    if (ZegoEngineUtils.resetCount != resets) return;
     await ZegoEngineUtils.resetAfterCall();
   }
 
@@ -956,6 +981,14 @@ class ChatVoiceCallController extends GetxController
     // Bought coins come as `diamonds` and pay for calls too, so a caller who
     // only recharged is not cut off. The server ends the call exactly.
     _walletCoins = math.max(coinsBalance.value, giftSpendDiamonds(data));
+    // Too few earned coins to start a call: it runs on the bought ones, so
+    // those are what the caller sees going down.
+    if (isSpendingSide) {
+      _paysWithBoughtCoins ??=
+          coinsBalance.value < CallPricing.minimumToStart &&
+          diamondsBalance.value >= CallPricing.minimumToStart;
+      if (_paysWithBoughtCoins!) coinsBalance.value = diamondsBalance.value;
+    }
     // The server charges when the call ends, so until then its balance does
     // not include this call.
     if (_charged) return;

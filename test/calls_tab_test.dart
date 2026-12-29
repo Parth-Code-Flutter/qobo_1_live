@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:qobo_one_live/app/user_flow/call/widgets/call_host_card.dart';
 import 'package:qobo_one_live/app/bottom_nav/controllers/bottom_nav_controller.dart';
 import 'package:qobo_one_live/app/bottom_nav/views/bottom_nav_view.dart';
 import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
@@ -21,6 +23,7 @@ import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/chat/chat_call_service.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/utils/alert_message_utils/alert_message_utils.dart';
+import 'package:qobo_one_live/utils/app_widgets/safe_network_avatar.dart';
 import 'package:qobo_one_live/utils/local_storage/controllers/local_storage_controller.dart';
 import 'package:toastification/toastification.dart';
 
@@ -244,15 +247,18 @@ void main() {
         child: ScreenUtilInit(
           builder: (_, _) => GetMaterialApp(
             builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(textScale)),
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(textScale),
+                // The live bars never settle.
+                disableAnimations: true,
+              ),
               child: child!,
             ),
             home: const Scaffold(body: CallsTabView()),
             getPages: [
               for (final name in [
                 Routes.LIVE_BROADCAST,
+                Routes.LIVE_ROOM_CREATE,
                 Routes.DISCOVER_PUBLIC_PROFILE,
               ])
                 GetPage(
@@ -349,22 +355,80 @@ void main() {
   testWidgets('a host card calls by voice and by video', (tester) async {
     goLive();
     await show(tester);
-    expect(find.text('All (3)'), findsOneWidget);
+    expect(find.bySemanticsLabel('All, 3 live'), findsOneWidget);
     for (final (label, type) in [
       ('Audio Call', 'voice'),
       ('Video Call', 'video'),
     ]) {
-      await tester.tap(find.text(label).at(1));
+      await tester.tap(find.bySemanticsLabel('$label Neha'));
       await tester.pumpAndSettle();
       expect(api.started.last, 'u-Neha/$type');
       expect(find.text('She is offline.'), findsOneWidget);
       await tester.tap(find.text('Got it'));
       await tester.pumpAndSettle();
     }
-    await tester.ensureVisible(find.text('PK Battle'));
     await tester.tap(find.text('PK Battle'));
     await tester.pumpAndSettle();
     expect(find.text('No PK battles right now'), findsOneWidget);
+  });
+
+  testWidgets('an empty filter looks like its room tab', (tester) async {
+    await show(tester);
+    for (final (chip, title, button) in [
+      (null, 'No one is live right now', 'Discover people'),
+      ('Audio', 'No audio rooms live', 'Create audio room'),
+      ('Video', 'No video rooms yet', 'Start video room'),
+      ('Live', 'No live streams yet', null),
+    ]) {
+      if (chip != null) {
+        await tester.tap(find.text(chip));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text(title), findsOneWidget);
+      if (button != null) expect(find.text(button), findsOneWidget);
+    }
+    for (final (chip, button, type) in [
+      ('Audio', 'Create audio room', 'AUDIO'),
+      ('Video', 'Start video room', 'VIDEO'),
+    ]) {
+      await tester.tap(find.text(chip));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+      expect(opened.last.$1, Routes.LIVE_ROOM_CREATE);
+      expect(opened.last.$2, {'type': type});
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('cards ring, but keep still when less motion is asked for', (
+    tester,
+  ) async {
+    final called = <ChatCallType>[];
+    Widget card({required bool still}) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: still),
+        child: Scaffold(
+          body: CallHostCard(
+            host: CallHost.fromRoom(_room('v1', 'Neha')),
+            inBattle: false,
+            flipped: true,
+            onOpen: () {},
+            onCall: called.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(card(still: false));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.tap(find.bySemanticsLabel('Video Call Neha'));
+    await tester.tap(find.bySemanticsLabel('Audio Call Neha'));
+    expect(called, [ChatCallType.video, ChatCallType.voice]);
+    await tester.pumpWidget(card(still: true));
+    await tester.pumpAndSettle();
+    expect(tester.hasRunningAnimations, isFalse);
   });
 
   testWidgets('opening the history clears the badge', (tester) async {
@@ -596,6 +660,7 @@ void main() {
         'hostName': 'Tara',
         'viewerCount': 12,
         'isPkActive': false,
+        'isVerified': true,
         ...settings,
         'acceptsVideoCall': false,
       },
@@ -605,14 +670,23 @@ void main() {
     expect(pk.asked, isEmpty);
     expect(find.text('Live Stream | 12 watching'), findsOneWidget);
     expect(find.text('Live Audio Room | 4 listening'), findsOneWidget);
-    expect(find.text('0.5 coins/sec'), findsNWidgets(2));
-    expect(find.text('1 coin/sec'), findsNWidgets(2));
+    // Only Tara is marked as verified.
+    expect(find.bySemanticsLabel(RegExp('Verified')), findsOneWidget);
+    // The price is read out; the call screen shows it.
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Audio Call Tara')).value,
+      '0.5 coins/sec',
+    );
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Video Call Neha')).value,
+      '1 coin/sec',
+    );
 
     // Tara turned video calls off.
-    await tester.tap(find.text('Video Call').first);
+    await tester.tap(find.bySemanticsLabel('Video Call Tara'));
     await tester.pumpAndSettle();
     expect(api.started, isEmpty);
-    await tester.tap(find.text('Audio Call').first);
+    await tester.tap(find.bySemanticsLabel('Audio Call Tara'));
     await tester.pumpAndSettle();
     expect(api.started, ['host-2/voice']);
     await tester.tap(find.text('Got it'));
@@ -649,7 +723,7 @@ void main() {
       }),
     );
     expect(sent, ['/api/call/start']);
-    await tester.tap(find.text('Audio Call').first);
+    await tester.tap(find.bySemanticsLabel('Audio Call Neha'));
     await tester.pumpAndSettle();
     expect(
       find.text('Neha is live right now. Try again later.'),
@@ -679,6 +753,35 @@ void main() {
     expect(opened.last.$2['userId'], 'u9');
   });
 
+  testWidgets('a photo that arrives late stays off the next person', (
+    tester,
+  ) async {
+    final late = Completer<http.Response>();
+    await http.runWithClient(
+      () async {
+        Widget photo(String who) => MaterialApp(
+          home: SafeNetworkAvatar(
+            url: 'https://x.test/$who.png',
+            size: 40,
+            fallback: Text(who),
+          ),
+        );
+        await tester.pumpWidget(photo('rohan'));
+        await tester.pumpWidget(photo('neha'));
+        late.complete(http.Response.bytes([1, 2, 3], 200));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('neha'), findsOneWidget);
+        expect(find.byType(Image), findsNothing);
+      },
+      () => MockClient(
+        (request) async => request.url.path == '/rohan.png'
+            ? late.future
+            : http.Response('', 404),
+      ),
+    );
+  });
+
   testWidgets('fits a small phone with large text', (tester) async {
     api.history = [
       _call('9', 'A very long display name here', status: 'missed'),
@@ -691,7 +794,8 @@ void main() {
       },
     ];
     await show(tester, size: const Size(320, 568), textScale: 1.3);
-    expect(find.text('Audio Call'), findsOneWidget);
+    // The filter and the button, which drops "Call" here.
+    expect(find.text('Audio'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Call history'));
     await tester.pumpAndSettle();

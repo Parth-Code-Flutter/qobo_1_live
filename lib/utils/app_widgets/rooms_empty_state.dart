@@ -18,6 +18,7 @@ class RoomsEmptyState extends StatelessWidget {
     required this.heroStyle,
     this.ctaLabel,
     this.onCta,
+    this.ctaIcon = Icons.add_rounded,
     this.hint = 'Pull down to refresh',
   });
 
@@ -27,6 +28,7 @@ class RoomsEmptyState extends StatelessWidget {
   final DatingEmptyHeroStyle heroStyle;
   final String? ctaLabel;
   final VoidCallback? onCta;
+  final IconData ctaIcon;
   final String hint;
 
   Color get _accent => accentColors.first;
@@ -101,10 +103,10 @@ class RoomsEmptyState extends StatelessWidget {
                     ),
                     if (ctaLabel != null && onCta != null) ...[
                       Spacing.v20,
-                      _ctaButton(),
+                      FittedBox(fit: BoxFit.scaleDown, child: _ctaButton()),
                     ],
                     Spacing.v12,
-                    _hintRow(),
+                    FittedBox(fit: BoxFit.scaleDown, child: _hintRow()),
                   ],
                 ),
               ),
@@ -116,39 +118,45 @@ class RoomsEmptyState extends StatelessWidget {
   }
 
   Widget _ctaButton() {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onCta,
+    // The shadow is outside the Material, which would cut it off square.
+    return DecoratedBox(
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
-        child: Ink(
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: accentColors,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: _accent.withValues(alpha: 0.32),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
-              ),
-            ],
+        boxShadow: [
+          BoxShadow(
+            color: _accent.withValues(alpha: 0.32),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.add_rounded, color: kColorWhite, size: 18),
-              Spacing.h6,
-              SemiBoldText(
-                text: ctaLabel!,
-                fontSize: TextStyles.k14FontSize,
-                color: kColorWhite,
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onCta,
+          borderRadius: BorderRadius.circular(24),
+          child: Ink(
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: accentColors,
               ),
-            ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(ctaIcon, color: kColorWhite, size: 18),
+                Spacing.h6,
+                SemiBoldText(
+                  text: ctaLabel!,
+                  fontSize: TextStyles.k14FontSize,
+                  color: kColorWhite,
+                ),
+              ],
+            ),
           ),
         ),
       ),

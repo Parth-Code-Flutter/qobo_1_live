@@ -78,15 +78,17 @@ class _SafeNetworkAvatarState extends State<SafeNetworkAvatar> {
       final res = await http
           .get(Uri.parse(u))
           .timeout(const Duration(seconds: 12));
-      if (!mounted) return;
-      if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
-        _rememberAvatar(u, res.bodyBytes);
+      final isPhoto = res.statusCode == 200 && res.bodyBytes.isNotEmpty;
+      if (isPhoto) _rememberAvatar(u, res.bodyBytes);
+      // A late photo must not land on the person now shown here.
+      if (!mounted || widget.url?.trim() != u) return;
+      if (isPhoto) {
         setState(() => _bytes = res.bodyBytes);
       } else {
         setState(() => _bytes = null);
       }
     } catch (_) {
-      if (mounted) setState(() => _bytes = null);
+      if (mounted && widget.url?.trim() == u) setState(() => _bytes = null);
     }
   }
 
