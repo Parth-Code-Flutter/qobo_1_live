@@ -15,7 +15,37 @@ abstract final class ZegoEngineUtils {
   static const Duration resetTimeout = Duration(seconds: 3);
 
   static Future<void> resetForCallProject() async {
+    _callNumber++;
+    _callHoldsEngine = true;
+    _callChanges.add(true);
     await _resetEngine('call');
+  }
+
+  /// True from the moment a one-to-one call takes the engine until its screen
+  /// is gone. A live stream or room underneath must not touch it meanwhile.
+  static bool get callHoldsEngine => _callHoldsEngine;
+  static bool _callHoldsEngine = false;
+
+  /// Which call has the engine, for [releaseCall].
+  static int get callNumber => _callNumber;
+  static int _callNumber = 0;
+
+  /// True when a call takes the engine, false when it is free again.
+  static Stream<bool> get callHoldsEngineChanges => _callChanges.stream;
+  static final _callChanges = StreamController<bool>.broadcast(sync: true);
+
+  /// The call screen is gone: close its engine, then let the live stream or
+  /// room below connect again. Does nothing when a newer call has the engine.
+  static Future<void> releaseCall(int number) async {
+    bool isOver() => !_callHoldsEngine || number != _callNumber;
+    if (isOver()) return;
+    // The call widget leaves its Zego room while it is being removed.
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (isOver()) return;
+    await _resetEngine('post-call');
+    if (isOver()) return;
+    _callHoldsEngine = false;
+    _callChanges.add(false);
   }
 
   static Future<void> resetAfterCall() async {
@@ -23,10 +53,13 @@ abstract final class ZegoEngineUtils {
   }
 
   static Future<void> resetForLiveProject() async {
+    // The new screen owns the engine now, not the one below the call.
+    _callHoldsEngine = false;
     await _resetEngine('live');
   }
 
   static Future<void> resetForRoomProject() async {
+    _callHoldsEngine = false;
     await _resetEngine('room-call');
   }
 

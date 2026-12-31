@@ -18,10 +18,12 @@ import 'package:qobo_one_live/utils/app_widgets/app_text_field.dart';
 import 'package:qobo_one_live/utils/app_widgets/app_user_avatar.dart';
 import 'package:qobo_one_live/utils/app_widgets/role_badge.dart';
 import 'package:qobo_one_live/utils/app_widgets/svip_badge_chip.dart';
+import 'package:qobo_one_live/utils/pauses_for_call.dart';
 import 'package:qobo_one_live/utils/session_earnings_utils.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 import 'package:qobo_one_live/utils/ui_utils/live_heart_reaction_overlay.dart';
+import 'package:qobo_one_live/utils/zego_engine_utils.dart';
 import 'package:qobo_one_live/utils/zego_live_id_utils.dart';
 import 'package:zego_express_engine/zego_express_engine.dart' as express;
 import 'package:zego_uikit_prebuilt_call/zego_uikit_prebuilt_call.dart' as call;
@@ -292,7 +294,7 @@ class LiveBroadcastView extends GetView<LiveBroadcastController> {
       // Camera stays off until beauty is armed. Starting preview first makes
       // the free filters ignore this device.
       ..turnOnCameraWhenJoining = false
-      ..turnOnMicrophoneWhenJoining = true
+      ..turnOnMicrophoneWhenJoining = !controller.isMicMuted.value
       ..useSpeakerWhenJoining = true
       ..enableAccidentalTouchPrevention = false
       ..duration.isVisible = false
@@ -1995,15 +1997,29 @@ class _StableZegoGroupCall extends StatefulWidget {
   State<_StableZegoGroupCall> createState() => _StableZegoGroupCallState();
 }
 
-class _StableZegoGroupCallState extends State<_StableZegoGroupCall> {
+class _StableZegoGroupCallState extends State<_StableZegoGroupCall>
+    with PausesForCall {
   Widget? _engine;
+
+  /// Removed while a call has the engine, then built again.
+  @override
+  void onCallTookEngine() {
+    Get.find<LiveBroadcastController>().pauseForCall();
+    setState(() => _engine = null);
+  }
+
+  @override
+  void onCallReturnedEngine() => setState(() {});
 
   @override
   Widget build(BuildContext context) {
     final controller = Get.find<LiveBroadcastController>();
     return Obx(() {
       final conferenceId = controller.roomId.value;
-      final canOpen = controller.canOpenZego && conferenceId.isNotEmpty;
+      final canOpen =
+          controller.canOpenZego &&
+          conferenceId.isNotEmpty &&
+          !ZegoEngineUtils.callHoldsEngine;
       if (_engine == null && canOpen) {
         _engine = call.ZegoUIKitPrebuiltCall(
           key: ValueKey('group_call_$conferenceId'),
@@ -2034,6 +2050,8 @@ class _StableZegoGroupCallState extends State<_StableZegoGroupCall> {
               return controller.endRoomAfterConfirmedHangUp();
             },
             onCallEnd: (event, defaultAction) {
+              // A one-to-one call opened on top. The room is still on.
+              if (ZegoEngineUtils.callHoldsEngine) return;
               if (!controller.canProcessGroupCallEnd) return;
               // Everybody else left. The admin still runs this room.
               if (event.reason == call.ZegoCallEndReason.remoteHangUp &&
@@ -2103,7 +2121,8 @@ class _StableZegoExpressLiveStreaming extends StatefulWidget {
 }
 
 class _StableZegoExpressLiveStreamingState
-    extends State<_StableZegoExpressLiveStreaming> {
+    extends State<_StableZegoExpressLiveStreaming>
+    with PausesForCall {
   Widget? _canvasView;
   int? _canvasViewId;
   var _starting = false;
@@ -2125,6 +2144,37 @@ class _StableZegoExpressLiveStreamingState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_start());
     });
+  }
+
+  /// Without this, the closed room looked like a lost network: the reconnect
+  /// two seconds later destroyed the engine of the call.
+  @override
+  void onCallTookEngine() {
+    _stopping = true;
+    _reconnectTimer?.cancel();
+    _unbindExpressCallbacks();
+    _loggedIn = false;
+    _controller.pauseForCall();
+    setState(() {
+      _mediaStarted = false;
+      _status = 'Paused for your call';
+    });
+  }
+
+  @override
+  void onCallReturnedEngine() {
+    _reconnectAttempts = 0;
+    unawaited(_restart());
+  }
+
+  void _unbindExpressCallbacks() {
+    express.ZegoExpressEngine.onRoomStateUpdate = null;
+    express.ZegoExpressEngine.onPublisherStateUpdate = null;
+    express.ZegoExpressEngine.onPlayerStateUpdate = null;
+    express.ZegoExpressEngine.onRoomStreamUpdate = null;
+    express.ZegoExpressEngine.onIMRecvBroadcastMessage = null;
+    express.ZegoExpressEngine.onPlayerRecvSEI = null;
+    express.ZegoExpressEngine.onRoomUserUpdate = null;
   }
 
   @override
@@ -2166,7 +2216,9 @@ class _StableZegoExpressLiveStreamingState
   }
 
   Future<void> _restart() async {
+    if (ZegoEngineUtils.callHoldsEngine) return;
     await _stop();
+    if (ZegoEngineUtils.callHoldsEngine) return;
     if (mounted) {
       setState(() {
         _canvasView = null;
@@ -2251,6 +2303,7 @@ class _StableZegoExpressLiveStreamingState
     // enabled, and trying it first returns 1002036, which opens the
     // "Unable to join live" dialog before the host is actually live.
     for (final useTokenMode in attempts) {
+      if (ZegoEngineUtils.callHoldsEngine) return -1;
       final mode = useTokenMode ? 'token' : 'appSign';
       triedModes.add(mode);
       final result = await _loginRoomOnce(
@@ -2258,6 +2311,7 @@ class _StableZegoExpressLiveStreamingState
         useTokenMode: useTokenMode,
         multiRoom: false,
       );
+      if (ZegoEngineUtils.callHoldsEngine) return -1;
       if (result == 0) {
         debugPrint(
           'Zego live login succeeded: mode=$mode room=$roomId '
@@ -2368,6 +2422,7 @@ class _StableZegoExpressLiveStreamingState
   /// Points the existing publish/play at [viewId] without logging in again.
   /// PK panes call this to hand the camera back when the battle ends.
   Future<void> _bindLiveCanvas(int viewId) async {
+    if (ZegoEngineUtils.callHoldsEngine) return;
     final pkHoldsCanvas =
         widget.yieldCanvasToPk || _controller.isInRoomPkActive;
     final canvas = express.ZegoCanvas.view(viewId)
@@ -2380,7 +2435,9 @@ class _StableZegoExpressLiveStreamingState
       await express.ZegoExpressEngine.instance.enableCamera(
         widget.cameraEnabled,
       );
-      await express.ZegoExpressEngine.instance.muteMicrophone(false);
+      await express.ZegoExpressEngine.instance.muteMicrophone(
+        _controller.isMicMuted.value,
+      );
       await express.ZegoExpressEngine.instance.useFrontCamera(
         _controller.isFrontCamera.value,
       );
@@ -2558,6 +2615,8 @@ class _StableZegoExpressLiveStreamingState
   Future<void> _stop() async {
     _stopping = true;
     _reconnectTimer?.cancel();
+    // The engine and its callbacks belong to the call on top.
+    if (ZegoEngineUtils.callHoldsEngine) return;
     _controller.liveExpressMultiRoom = false;
     try {
       if (widget.isHost) {
@@ -2590,13 +2649,7 @@ class _StableZegoExpressLiveStreamingState
     _loggedIn = false;
     _mediaStarted = false;
     _activePlayStreamId = null;
-    express.ZegoExpressEngine.onRoomStateUpdate = null;
-    express.ZegoExpressEngine.onPublisherStateUpdate = null;
-    express.ZegoExpressEngine.onPlayerStateUpdate = null;
-    express.ZegoExpressEngine.onRoomStreamUpdate = null;
-    express.ZegoExpressEngine.onIMRecvBroadcastMessage = null;
-    express.ZegoExpressEngine.onPlayerRecvSEI = null;
-    express.ZegoExpressEngine.onRoomUserUpdate = null;
+    _unbindExpressCallbacks();
 
     try {
       await express.ZegoExpressEngine.destroyEngine();
@@ -2607,6 +2660,7 @@ class _StableZegoExpressLiveStreamingState
   /// chat, still works.
   void _fail(String message, {bool roomLost = true}) {
     _starting = false;
+    if (ZegoEngineUtils.callHoldsEngine) return;
     if (roomLost) {
       _controller.onExpressLiveRoomDisconnected(message);
     } else {
@@ -2686,6 +2740,28 @@ class _StableZegoExpressLiveStreamingState
   }
 }
 
+/// The engine of a live stream on its own, without the screen around it.
+@visibleForTesting
+Widget liveStreamEngineForTest({
+  required bool isHost,
+  bool cameraEnabled = true,
+}) => _StableZegoExpressLiveStreaming(
+  userId: 'me',
+  userName: 'Me',
+  liveId: 'ls_1',
+  appId: 1,
+  appSign: 'sign',
+  token: '',
+  useAppSignMode: true,
+  useTokenMode: false,
+  isHost: isHost,
+  cameraEnabled: cameraEnabled,
+  yieldCanvasToPk: false,
+  publishStreamId: 'mine',
+  playStreamId: 'theirs',
+  hostName: 'Host',
+);
+
 /// Mounts PrebuiltLiveStreaming once. Login/wallet Obx rebuilds used to recreate
 /// the widget (new config + signaling plugin) and tear down the camera.
 class _StableZegoLiveStreaming extends StatefulWidget {
@@ -2721,8 +2797,19 @@ class _StableZegoLiveStreaming extends StatefulWidget {
       _StableZegoLiveStreamingState();
 }
 
-class _StableZegoLiveStreamingState extends State<_StableZegoLiveStreaming> {
+class _StableZegoLiveStreamingState extends State<_StableZegoLiveStreaming>
+    with PausesForCall {
   Widget? _engine;
+
+  /// Removed while a call has the engine, then built again.
+  @override
+  void onCallTookEngine() {
+    Get.find<LiveBroadcastController>().pauseForCall();
+    setState(() => _engine = null);
+  }
+
+  @override
+  void onCallReturnedEngine() => setState(() {});
 
   @override
   void didUpdateWidget(covariant _StableZegoLiveStreaming oldWidget) {
@@ -2850,7 +2937,10 @@ class _StableZegoLiveStreamingState extends State<_StableZegoLiveStreaming> {
     final controller = Get.find<LiveBroadcastController>();
     return Obx(() {
       final liveId = widget.liveId;
-      final canOpen = controller.canOpenZego && liveId.isNotEmpty;
+      final canOpen =
+          controller.canOpenZego &&
+          liveId.isNotEmpty &&
+          !ZegoEngineUtils.callHoldsEngine;
       if (_engine == null && canOpen) {
         _engine = ZegoUIKitPrebuiltLiveStreaming(
           key: ValueKey('zego_$liveId'),
@@ -2874,6 +2964,7 @@ class _StableZegoLiveStreamingState extends State<_StableZegoLiveStreaming> {
               },
             ),
             onEnded: (event, defaultAction) {
+              if (ZegoEngineUtils.callHoldsEngine) return;
               if (controller.isAudioVideoRoom &&
                   event.reason == ZegoLiveStreamingEndReason.hostEnd) {
                 return;

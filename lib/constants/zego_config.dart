@@ -13,9 +13,9 @@ class ZegoConfig {
   // APIs so host and audience always open the same Zego project.
   // ---------------------------------------------------------------------------
 
-  static const int liveAppId = 1469522692;
+  static const int liveAppId = 837849108;
   static const String liveAppSign =
-      '086abacc8edeb9e0b29c9e25889170ea794118d441544e39760c0b070e24597f';
+      'd2ac2978a37b60f29efb56764b43b8bb3f99232dca8e089345d96760c18ea56a';
 
   static const bool useSignalingPlugin = false;
 
@@ -23,17 +23,17 @@ class ZegoConfig {
   // Audio/video rooms — room seats, group voice rooms, group video rooms.
   // ---------------------------------------------------------------------------
 
-  static const int roomAppId = 448315364;
+  static const int roomAppId = 1803285487;
   static const String roomAppSign =
-      '255e3a72b35d968bbb6366f228ce890980a0299d4d0d2e9228c506f773708b8d';
+      'e902c8d48a4073b263aad2dff9d932013eb11a5443c9e39b7a399bc3210c61f1';
 
   // ---------------------------------------------------------------------------
   // One-to-one voice/video calling — chat phone / video call flow.
   // ---------------------------------------------------------------------------
 
-  static const int callAppId = 2063687033;
+  static const int callAppId = 1631498880;
   static const String callAppSign =
-      'a9e3fb7f7cbbc5cb66b05939f4e9bf02aba345b9a25badba274a9d756f40ab32';
+      '5450f002bb370710149e07e07e85e35b78dfaa3f2111de4b4be8547a55b1cb82';
 
   static const bool callEnabled = true;
 

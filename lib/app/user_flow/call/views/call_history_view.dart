@@ -3,6 +3,8 @@ import 'package:get/get.dart';
 import 'package:qobo_one_live/app/user_flow/call/controllers/calls_tab_controller.dart';
 import 'package:qobo_one_live/app/user_flow/call/widgets/call_person_tile.dart';
 import 'package:qobo_one_live/constants/app_light_theme.dart';
+import 'package:qobo_one_live/routes/app_pages.dart';
+import 'package:qobo_one_live/utils/app_widgets/app_coin_icon.dart';
 import 'package:qobo_one_live/utils/text_utils/app_text.dart';
 import 'package:qobo_one_live/utils/text_utils/text_styles.dart';
 
@@ -34,6 +36,28 @@ class CallHistoryView extends GetView<CallsTabController> {
           fontSize: TextStyles.k18FontSize,
           color: AppLightUi.title,
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: TextButton.icon(
+              onPressed: () => Get.toNamed<void>(
+                Routes.TRANSACTION_HISTORY,
+                arguments: {'scope': 'calls'},
+              ),
+              style: TextButton.styleFrom(
+                backgroundColor: AppLightUi.card,
+                side: const BorderSide(color: AppLightUi.border),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              icon: const AppCoinIcon(size: 17, color: AppLightUi.gold),
+              label: const SemiBoldText(
+                text: 'Coins',
+                fontSize: TextStyles.k12FontSize,
+                color: AppLightUi.title,
+              ),
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         top: false,

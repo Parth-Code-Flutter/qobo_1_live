@@ -3504,6 +3504,20 @@ class LiveBroadcastController extends GetxController {
     Future.delayed(const Duration(milliseconds: 700), _turnOnHostMedia);
   }
 
+  /// A one-to-one call takes the Zego engine. This is not a lost connection.
+  void pauseForCall() {
+    try {
+      // Keep a muted mic muted when the room connects again.
+      syncDockAudioState();
+    } catch (_) {}
+    // The people and messages of the call are not those of this room.
+    _messageSub?.cancel();
+    _userSub?.cancel();
+    _mediaSub?.cancel();
+    isZegoConnected.value = false;
+    clearConnectionIssue();
+  }
+
   void onExpressLiveRoomLogined() {
     isZegoConnected.value = true;
     clearConnectionIssue();

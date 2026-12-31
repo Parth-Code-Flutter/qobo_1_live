@@ -199,11 +199,14 @@ class WalletController extends GetxController with WidgetsBindingObserver {
     final data = response?['data'];
     if (isEconomyApiSuccess(response) && data is Map) {
       final coins = parseWalletAmount(
-        data['coins'] ?? data['coin'] ?? data['balance'] ?? data['coinBalance'],
+        data['coins'] ??
+            data['coin'] ??
+            data['balance'] ??
+            data['coinBalance'] ??
+            data['myCoins'] ??
+            data['earnings'],
       );
-      final diamonds = parseWalletAmount(
-        data['diamonds'] ?? data['diamond'] ?? data['diamondBalance'],
-      );
+      final diamonds = giftSpendDiamonds(data);
       coinBalance.value = _formatAmount(coins);
       diamondBalance.value = _formatAmount(diamonds);
       coinDollarBalance.value = formatUsd(coinsToDollars(coins));
@@ -312,7 +315,10 @@ class WalletController extends GetxController with WidgetsBindingObserver {
                 e.id.isNotEmpty &&
                 e.coins > 0 &&
                 e.amount > 0 &&
-                e.amountInPaise > 0,
+                e.amountInPaise > 0 &&
+                // Broken entries, such as 1 coin for INR 500. Real packs give
+                // about 80 coins a rupee.
+                !(e.currency == 'INR' && e.coins < e.amount),
           )
           .map(
             (e) => CoinPackage(

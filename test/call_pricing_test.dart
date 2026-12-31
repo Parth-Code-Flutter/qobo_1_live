@@ -338,8 +338,55 @@ void main() {
         await at(tester, seconds);
         expect(c.sessionTotalCoinsEarned, earned, reason: '$seconds s');
       }
-      expect(c.diamondsBalance.value, 1500);
+      // Earned coins, not bought diamonds.
+      expect(c.coinsBalance.value, 101000);
+      expect(c.diamondsBalance.value, 500);
       expect(c.sessionEarningsSubtitle, startsWith('1000/min'));
+      await close(tester);
+    });
+
+    for (final (caller, text) in [
+      (true, 'Call ended • 1 min • 1,800 coins spent'),
+      (false, 'Call ended • 1 min • 1,000 coins earned'),
+    ]) {
+      testWidgets('the final bill is shown, caller: $caller', (tester) async {
+        calls.replies.add({
+  'statusCode': 1,
+  'data': {
+    'callId': 'call-1',
+    'billing': {
+      'durationSeconds': 60,
+      'totalCoinsDeducted': 1800,
+      'hostEarnedDiamonds': 1000,
+      'platformCommission': 800,
+    },
+  },
+});
+        final c = await open(tester, isCaller: caller);
+        await at(tester, 60);
+        await c.finishCall(refreshInbox: false);
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 150));
+        }
+        expect(find.text(text), findsOneWidget);
+        await close(tester);
+      });
+    }
+
+    testWidgets('the caller sees the bought coins go down, not the earned', (
+      tester,
+    ) async {
+      wallet
+        ..coins = 70000
+        ..diamonds = 5000;
+      final c = await open(tester, isCaller: true);
+      expect(c.coinsBalance.value, 5000);
+      await at(tester, 60);
+      expect(c.coinsBalance.value, 3200);
+      wallet.diamonds = 3200;
+      await c.finishCall(refreshInbox: false);
+      await tester.pump();
+      expect(c.coinsBalance.value, 3200);
       await close(tester);
     });
 

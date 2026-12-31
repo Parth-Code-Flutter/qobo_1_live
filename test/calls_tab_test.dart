@@ -260,6 +260,7 @@ void main() {
                 Routes.LIVE_BROADCAST,
                 Routes.LIVE_ROOM_CREATE,
                 Routes.DISCOVER_PUBLIC_PROFILE,
+                Routes.TRANSACTION_HISTORY,
               ])
                 GetPage(
                   name: name,
@@ -502,6 +503,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.started, ['u-Priya/video']);
     expect(find.text('She is offline.'), findsOneWidget);
+  });
+
+  testWidgets('the history opens the coins of the calls', (tester) async {
+    await showHistory(tester);
+    await tester.tap(find.text('Coins'));
+    await tester.pumpAndSettle();
+    expect(opened.last.$1, Routes.TRANSACTION_HISTORY);
+    expect(opened.last.$2, {'scope': 'calls'});
   });
 
   testWidgets('a filter asks the server and says when it is empty', (

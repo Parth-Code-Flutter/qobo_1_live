@@ -190,6 +190,7 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
   Widget _summaryCard(List<Map<String, dynamic>> list, bool isCoins) {
     final isWithdraw = controller.scope.value == WalletHistoryScope.withdraw;
     final isTopUp = controller.scope.value == WalletHistoryScope.topUp;
+    final isCalls = controller.scope.value == WalletHistoryScope.calls;
     num received = 0;
     num spent = 0;
     for (final tx in list) {
@@ -231,6 +232,8 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
                       ? 'Withdrawal requests'
                       : isTopUp
                       ? 'Top ups'
+                      : isCalls
+                      ? 'Calls'
                       : isCoins
                       ? 'Coins activity'
                       : 'Diamonds activity',
@@ -261,7 +264,11 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
               children: [
                 Expanded(
                   child: _summaryStat(
-                    label: isWithdraw ? 'Requested' : 'Received',
+                    label: isWithdraw
+                        ? 'Requested'
+                        : isCalls
+                        ? 'Earned'
+                        : 'Received',
                     value: isWithdraw
                         ? '\$${formatLedgerAmount(spent)}'
                         : '+${formatLedgerAmount(received)}',
@@ -622,6 +629,8 @@ class TransactionHistoryView extends GetView<TransactionHistoryController> {
         SemiBoldText(
           text: hasError
               ? 'Unable to load'
+              : controller.scope.value == WalletHistoryScope.calls
+              ? 'No call coins yet'
               : controller.scope.value == WalletHistoryScope.topUp
               ? 'No top ups yet'
               : controller.scope.value == WalletHistoryScope.withdraw

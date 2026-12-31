@@ -4,7 +4,7 @@ import 'package:qobo_one_live/repo/economy/economy_api_utils.dart';
 import 'package:qobo_one_live/repo/economy/economy_repo.dart';
 
 /// Which wallet screen opened history. Full ledger stays available with no scope.
-enum WalletHistoryScope { all, topUp, withdraw }
+enum WalletHistoryScope { all, topUp, withdraw, calls }
 
 class TransactionHistoryController extends GetxController {
   TransactionHistoryController({EconomyRepo? economyRepo})
@@ -33,6 +33,8 @@ class TransactionHistoryController extends GetxController {
         return 'Top Up History';
       case WalletHistoryScope.withdraw:
         return 'Withdraw History';
+      case WalletHistoryScope.calls:
+        return 'Call Coins';
       case WalletHistoryScope.all:
         return 'Transaction History';
     }
@@ -44,6 +46,8 @@ class TransactionHistoryController extends GetxController {
         return 'Your top ups will appear here.';
       case WalletHistoryScope.withdraw:
         return 'Your withdrawal requests will appear here.';
+      case WalletHistoryScope.calls:
+        return 'Coins you spend or earn on calls will appear here.';
       case WalletHistoryScope.all:
         return 'Your coin and diamond activity will appear here.';
     }
@@ -118,6 +122,19 @@ class TransactionHistoryController extends GetxController {
         );
         diamondTransactions.clear();
         selectedTab.value = 0;
+      } else if (scope.value == WalletHistoryScope.calls) {
+        final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+        DateTime when(Map<String, dynamic> tx) =>
+            tx['dateTime'] as DateTime? ?? epoch;
+        // Either list may hold them: a call is paid in one, earned in the other.
+        coinTransactions.assignAll(
+          [...parsed.coins, ...parsed.diamonds]
+              .where((tx) => tx['isCall'] == true)
+              .toList()
+            ..sort((a, b) => when(b).compareTo(when(a))),
+        );
+        diamondTransactions.clear();
+        selectedTab.value = 0;
       } else {
         coinTransactions.assignAll(parsed.coins);
         diamondTransactions.assignAll(parsed.diamonds);
@@ -175,6 +192,8 @@ class TransactionHistoryController extends GetxController {
         return WalletHistoryScope.topUp;
       case 'withdraw':
         return WalletHistoryScope.withdraw;
+      case 'calls':
+        return WalletHistoryScope.calls;
       default:
         return WalletHistoryScope.all;
     }
@@ -258,14 +277,43 @@ class TransactionHistoryController extends GetxController {
     return type.contains('diamond');
   }
 
+  static final _callType = RegExp(r'(^|_)CALL(ING|S)?(_|$)');
+  static final _titleAmount = RegExp(r'\s*\(([+\-−][\d,]+(?:\.\d+)?)\)\s*$');
+
+  static bool _isCall(Map<String, dynamic> raw, String type) =>
+      _callType.hasMatch(type.toUpperCase().replaceAll(' ', '_')) ||
+      RegExp(
+        r'^call (charge|earned)',
+        caseSensitive: false,
+      ).hasMatch(raw['title']?.toString() ?? '');
+
+  /// A call is money out for the caller and money in for the host, under the
+  /// same type. The server says which in `formattedAmount`: "-1800", "+1000".
+  static num? _signedCallAmount(Map<String, dynamic> raw, String type) {
+    if (!_isCall(raw, type)) return null;
+    final title = raw['title']?.toString() ?? '';
+    for (final text in [
+      (raw['formattedAmount'] ?? raw['formatted_amount'])?.toString().trim(),
+      _titleAmount.firstMatch(title)?.group(1),
+    ]) {
+      if (text == null || !RegExp(r'^[+\-−]').hasMatch(text)) continue;
+      final value = num.tryParse(text.substring(1).replaceAll(',', '').trim());
+      if (value != null) return text.startsWith('+') ? value : -value;
+    }
+    return null;
+  }
+
   Map<String, dynamic> _mapTransaction(Map<String, dynamic> raw) {
-    final amountValue = _readAmount(raw);
     final type =
         raw['type']?.toString() ??
         raw['category']?.toString() ??
         raw['transactionType']?.toString() ??
         'Transaction';
-    final isAddition = _isCredit(raw, type, amountValue);
+    final callAmount = _signedCallAmount(raw, type);
+    final amountValue = callAmount ?? _readAmount(raw);
+    final isAddition = callAmount != null
+        ? callAmount > 0
+        : _isCredit(raw, type, amountValue);
 
     final absAmount = formatLedgerAmount(amountValue.abs());
     final metadata = raw['metadata'];
@@ -279,7 +327,10 @@ class TransactionHistoryController extends GetxController {
         : '';
     final title = _displayTitle(
       (isTaskBonus ? _metadataText(metadataMap, 'taskTitle') : null) ??
-          raw['title']?.toString() ??
+          // The amount is on the row already.
+          (callAmount == null
+              ? raw['title']?.toString()
+              : raw['title']?.toString().replaceFirst(_titleAmount, '')) ??
           _taskBonusTitle(type) ??
           _recruitmentBonusTitle(type) ??
           raw['description']?.toString() ??
@@ -321,6 +372,7 @@ class TransactionHistoryController extends GetxController {
       'amountValue': amountValue.abs(),
       'amountUsd': usdLabel,
       'isAddition': isAddition,
+      'isCall': _isCall(raw, type),
       'date': _formatDate(
         raw['createdAt'] ??
             raw['created_at'] ??

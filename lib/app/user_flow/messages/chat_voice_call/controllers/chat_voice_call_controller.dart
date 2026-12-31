@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
+import 'package:qobo_one_live/app/user_flow/wallet/controllers/wallet_controller.dart';
 import 'package:qobo_one_live/app/user_flow/messages/chat_detail/controllers/chat_detail_controller.dart';
 import 'package:qobo_one_live/app/user_flow/messages/messages_tab/controllers/messages_tab_controller.dart';
 import 'package:qobo_one_live/app/user_flow/wallet/views/wallet_view.dart';
@@ -77,6 +78,8 @@ class ChatVoiceCallController extends GetxController
   final callSkinTone = 40.obs;
   final callBlush = 22.obs;
   final callSharpen = 20.obs;
+  /// This call's hold on the shared engine.
+  final int _engineCall = ZegoEngineUtils.callNumber;
   bool _callEffectsReady = false;
   bool _callCameraArmed = false;
   final hasPeerJoined = false.obs;
@@ -327,9 +330,8 @@ class ChatVoiceCallController extends GetxController
     if (isSpendingSide) {
       return SessionEarningsUtils.formatAmountForPill(estimatedRemainingCoins);
     }
-    return SessionEarningsUtils.formatAmountForPill(
-      isEarningSide ? diamondsBalance.value : coinsBalance.value,
-    );
+    // Call earnings land in the host's coins, not in the bought diamonds.
+    return SessionEarningsUtils.formatAmountForPill(coinsBalance.value);
   }
 
   String get billingDeltaLabel {
@@ -357,7 +359,7 @@ class ChatVoiceCallController extends GetxController
     final earned = lastChargeHostEarnedDiamonds.value > 0
         ? lastChargeHostEarnedDiamonds.value
         : estimatedCoinDelta;
-    return 'Earned ${SessionEarningsUtils.formatAmountForPill(earned)} diamonds';
+    return 'Earned ${SessionEarningsUtils.formatAmountForPill(earned)} coins';
   }
 
   /// Video calls: arm free filters before the first camera preview.
@@ -939,8 +941,12 @@ class ChatVoiceCallController extends GetxController
   Future<void> onCallScreenDisposed() async {
     final resets = ZegoEngineUtils.resetCount;
     await Future<void>.delayed(const Duration(milliseconds: 350));
-    // Another call or room is already opening. Resetting now would close it.
-    if (ZegoEngineUtils.resetCount != resets) return;
+    // Another call or room is already opening, or the live stream below is back
+    // on. Resetting now would close it.
+    if (ZegoEngineUtils.resetCount != resets ||
+        !ZegoEngineUtils.callHoldsEngine) {
+      return;
+    }
     await ZegoEngineUtils.resetAfterCall();
   }
 
@@ -966,6 +972,7 @@ class ChatVoiceCallController extends GetxController
       unawaited(ScreenCaptureGuard.disable());
     }
     unawaited(_recordCallIfNeeded());
+    unawaited(ZegoEngineUtils.releaseCall(_engineCall));
     super.onClose();
   }
 
@@ -981,11 +988,10 @@ class ChatVoiceCallController extends GetxController
     // Bought coins come as `diamonds` and pay for calls too, so a caller who
     // only recharged is not cut off. The server ends the call exactly.
     _walletCoins = math.max(coinsBalance.value, giftSpendDiamonds(data));
-    // Too few earned coins to start a call: it runs on the bought ones, so
-    // those are what the caller sees going down.
+    // The server takes a call from the bought coins, so those are what the
+    // caller sees going down.
     if (isSpendingSide) {
       _paysWithBoughtCoins ??=
-          coinsBalance.value < CallPricing.minimumToStart &&
           diamondsBalance.value >= CallPricing.minimumToStart;
       if (_paysWithBoughtCoins!) coinsBalance.value = diamondsBalance.value;
     }
@@ -995,7 +1001,6 @@ class ChatVoiceCallController extends GetxController
     coinsBalance.value =
         (coinsBalance.value + _callTimeCoinsEarned - _callTimeCoinsSpent)
             .clamp(0, 1 << 30);
-    diamondsBalance.value += _callTimeCoinsEarned;
   }
 
   /// Reads wallet `diamonds` at gift-send time. Does not touch call earnings.
@@ -1210,7 +1215,6 @@ class ChatVoiceCallController extends GetxController
       diamonds: sessionTotalCoinsEarned,
     );
     coinsBalance.value = (coinsBalance.value + earned).clamp(0, 1 << 30);
-    diamondsBalance.value = (diamondsBalance.value + earned).clamp(0, 1 << 30);
     _queueBillingCoinAnimation(amount: earned, isDeduction: false);
   }
 
@@ -1583,6 +1587,35 @@ class ChatVoiceCallController extends GetxController
       lastChargeHostEarnedDiamonds.value = charge.hostEarnedDiamonds;
     }
     unawaited(loadWalletBalance());
+    if (Get.isRegistered<WalletController>()) {
+      unawaited(Get.find<WalletController>().loadWallet());
+    }
+    _showFinalBill(charge);
+  }
+
+  /// What the server charged or paid, not what this phone counted.
+  void _showFinalBill(CallingChargeResult charge) {
+    final amount = isSpendingSide
+        ? charge.totalCoinsDeducted
+        : charge.hostEarnedDiamonds;
+    final context = Get.overlayContext ?? Get.context;
+    if (amount <= 0 || context == null) return;
+    final seconds = charge.durationSeconds;
+    final minutes = seconds ~/ 60;
+    final time = [
+      if (minutes > 0) '$minutes min',
+      if (seconds % 60 > 0) '${seconds % 60} sec',
+    ].join(' ');
+    AppToast.showSuccess(
+      context,
+      [
+        'Call ended',
+        if (time.isNotEmpty) time,
+        isSpendingSide
+            ? '${formatLedgerAmount(amount)} coins spent'
+            : '${formatLedgerAmount(amount)} coins earned',
+      ].join(' • '),
+    );
   }
 
   Future<void> _chargeCallExplicit(int durationSeconds) async {

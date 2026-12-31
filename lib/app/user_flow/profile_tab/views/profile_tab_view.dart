@@ -1,5 +1,6 @@
-import 'package:qobo_one_live/app/user_flow/role_application/role_application_view.dart';
-import 'package:qobo_one_live/repo/agency/role_application_repo.dart';
+// Used by the commented-out Super Admin and Agency tiles.
+// import 'package:qobo_one_live/app/user_flow/role_application/role_application_view.dart';
+// import 'package:qobo_one_live/repo/agency/role_application_repo.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -8,7 +9,7 @@ import 'package:qobo_one_live/constants/app_light_theme.dart';
 import 'package:qobo_one_live/constants/color_constants.dart';
 import 'package:qobo_one_live/constants/image_constants.dart';
 import 'package:qobo_one_live/generated/locales.g.dart';
-import 'package:qobo_one_live/app/bottom_nav/controllers/bottom_nav_controller.dart';
+// import 'package:qobo_one_live/app/bottom_nav/controllers/bottom_nav_controller.dart';
 import 'package:qobo_one_live/routes/app_pages.dart';
 import 'package:qobo_one_live/services/user_session_controller.dart';
 import 'package:qobo_one_live/app/user_flow/wallet/bindings/wallet_binding.dart';
@@ -486,15 +487,16 @@ class _ProfileTabViewState extends State<ProfileTabView> {
     );
   }
 
-  /// Agency and Host dashboards are hidden for now; only the Super Admin
-  /// dashboard is offered. Set to true to bring both tiles back.
-  static const bool _showAgencyAndHostDashboards = false;
+  /// The Host tile is hidden for now. Set to true to bring it back.
+  static const bool _showHostDashboard = false;
 
   Widget _profileFeatureGrid({required bool onCover}) {
     final session = _resolveUserSession();
-    final showSuperAdmin = session.showSuperAdminIcon;
-    final showAgency = _showAgencyAndHostDashboards && session.showAgencyIcon;
-    final showHost = _showAgencyAndHostDashboards && session.showHostIcon;
+    // Super Admin and Agency tiles are commented out for now. To bring them
+    // back, uncomment these lines, the tiles, their open methods and imports.
+    // final showSuperAdmin = session.showSuperAdminIcon;
+    // final showAgency = session.showAgencyIcon;
+    final showHost = _showHostDashboard && session.showHostIcon;
     final showCoinSeller = session.showCoinsSellerIcon;
 
     final features = <_ProfileFeatureItem>[
@@ -508,16 +510,16 @@ class _ProfileTabViewState extends State<ProfileTabView> {
         const [Color(0xFF6D4AFF), Color(0xFF2EC5FF)],
         onTap: _openWithdraw,
       ),
-      if (showSuperAdmin)
-        _ProfileFeatureItem('Super\nAdmin', kIconBadge, const [
-          Color(0xFFFF4D8D),
-          Color(0xFF8F37F2),
-        ], onTap: _openSuperAdminFlow),
-      if (showAgency)
-        _ProfileFeatureItem('Agency', kIconMall, const [
-          Color(0xFF6E4BFF),
-          Color(0xFF00BCD4),
-        ], onTap: _openAgencyFlow),
+      // if (showSuperAdmin)
+      //   _ProfileFeatureItem('Super\nAdmin', kIconBadge, const [
+      //     Color(0xFFFF4D8D),
+      //     Color(0xFF8F37F2),
+      //   ], onTap: _openSuperAdminFlow),
+      // if (showAgency)
+      //   _ProfileFeatureItem('Agency', kIconMall, const [
+      //     Color(0xFF6E4BFF),
+      //     Color(0xFF00BCD4),
+      //   ], onTap: _openAgencyFlow),
       if (showHost)
         _ProfileFeatureItem('Host', kIconBadge, const [
           Color(0xFF00897B),
@@ -716,40 +718,40 @@ class _ProfileTabViewState extends State<ProfileTabView> {
     );
   }
 
-  Future<void> _openSuperAdminFlow() async {
-    final session = _resolveUserSession();
-    if (session.isSuperAdmin) {
-      // Keep host bottom nav underneath so back returns to Profile.
-      if (Get.isRegistered<BottomNavController>()) {
-        Get.find<BottomNavController>().onNavBarTabSelected(
-          BottomNavController.profileTabIndex,
-        );
-      }
-      await Get.toNamed(Routes.SUPER_ADMIN_BOTTOM_NAV);
-      return;
-    }
-    await Get.to(
-      () => const RoleApplicationView(role: ApplicationRole.superAdmin),
-    );
-    await session.refreshProfileFromApi();
-  }
-
-  Future<void> _openAgencyFlow() async {
-    final session = _resolveUserSession();
-    // Keep Profile selected under the pushed route so Back returns here.
-    if (Get.isRegistered<BottomNavController>()) {
-      Get.find<BottomNavController>().onNavBarTabSelected(
-        BottomNavController.profileTabIndex,
-      );
-    }
-
-    if (session.isAgency) {
-      await Get.toNamed(Routes.AGENCY_OWNER);
-      return;
-    }
-
-    await Get.toNamed(Routes.AGENCY_OWNER_REGISTER);
-  }
+  // Future<void> _openSuperAdminFlow() async {
+  //   final session = _resolveUserSession();
+  //   if (session.isSuperAdmin) {
+  //     // Keep host bottom nav underneath so back returns to Profile.
+  //     if (Get.isRegistered<BottomNavController>()) {
+  //       Get.find<BottomNavController>().onNavBarTabSelected(
+  //         BottomNavController.profileTabIndex,
+  //       );
+  //     }
+  //     await Get.toNamed(Routes.SUPER_ADMIN_BOTTOM_NAV);
+  //     return;
+  //   }
+  //   await Get.to(
+  //     () => const RoleApplicationView(role: ApplicationRole.superAdmin),
+  //   );
+  //   await session.refreshProfileFromApi();
+  // }
+  //
+  // Future<void> _openAgencyFlow() async {
+  //   final session = _resolveUserSession();
+  //   // Keep Profile selected under the pushed route so Back returns here.
+  //   if (Get.isRegistered<BottomNavController>()) {
+  //     Get.find<BottomNavController>().onNavBarTabSelected(
+  //       BottomNavController.profileTabIndex,
+  //     );
+  //   }
+  //
+  //   if (session.isAgency) {
+  //     await Get.toNamed(Routes.AGENCY_OWNER);
+  //     return;
+  //   }
+  //
+  //   await Get.toNamed(Routes.AGENCY_OWNER_REGISTER);
+  // }
 
   Future<void> _openHostFlow() async {
     final session = _resolveUserSession();
